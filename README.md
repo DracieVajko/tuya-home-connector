@@ -43,3 +43,14 @@ Verified live behaviour (key families, per-device control surface, the 10-device
 project quota): [docs/VERIFIED.md](docs/VERIFIED.md).
 
 Release checklist for the Cindy marketplace: [docs/RELEASING.md](docs/RELEASING.md).
+
+## Choose your AI platform
+
+| Platform | Transport | Entry point | Auth |
+| --- | --- | --- | --- |
+| Cindy | native plugin | plugin/ | Cindy host settings |
+| Claude Code / Codex / Cursor | stdio MCP | ariants/mcp/tuya_mcp.py | env vars |
+| ChatGPT Web | stdio via official OpenAI tunnel | integrations/chatgpt/README.md | tunnel + env vars |
+| Claude Web | Streamable HTTP | ariants/http/tuya_http.py | bearer token + HTTPS |
+
+See integrations/chatgpt/README.md and integrations/claude-web/README.md.

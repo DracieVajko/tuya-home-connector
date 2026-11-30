@@ -747,31 +747,29 @@ INSTRUCTIONS = (
 )
 
 
-def handle_request(request):
+def dispatch_request(request):
+    """Pure JSON-RPC dispatch shared by stdio and HTTP transports."""
     method = request.get("method")
     request_id = request.get("id")
 
     if method == "initialize":
         asked = (request.get("params") or {}).get("protocolVersion")
         version = asked if asked in PROTOCOL_VERSIONS else DEFAULT_PROTOCOL
-        send({"jsonrpc": "2.0", "id": request_id, "result": {
+        return {"jsonrpc": "2.0", "id": request_id, "result": {
             "protocolVersion": version,
             "capabilities": {"tools": {}},
             "serverInfo": {"name": SERVER_NAME, "version": SERVER_VERSION},
             "instructions": INSTRUCTIONS,
-        }})
-        return
+        }}
 
     if method in ("notifications/initialized", "initialized"):
-        return
+        return None
 
     if method == "ping":
-        send({"jsonrpc": "2.0", "id": request_id, "result": {}})
-        return
+        return {"jsonrpc": "2.0", "id": request_id, "result": {}}
 
     if method == "tools/list":
-        send({"jsonrpc": "2.0", "id": request_id, "result": {"tools": TOOL_LIST}})
-        return
+        return {"jsonrpc": "2.0", "id": request_id, "result": {"tools": TOOL_LIST}}
 
     if method == "tools/call":
         params = request.get("params") or {}
@@ -779,9 +777,8 @@ def handle_request(request):
         args = params.get("arguments") or {}
         spec = TOOL_SPECS.get(name)
         if not spec:
-            send({"jsonrpc": "2.0", "id": request_id, "result": {
-                "content": [{"type": "text", "text": "unknown tool: %s" % name}], "isError": True}})
-            return
+            return {"jsonrpc": "2.0", "id": request_id, "result": {
+                "content": [{"type": "text", "text": "unknown tool: %s" % name}], "isError": True}}
         try:
             payload = spec["fn"](args if isinstance(args, dict) else {})
             failed = False
@@ -791,17 +788,22 @@ def handle_request(request):
         except Exception as err:  # never kill the server for one bad call
             payload = {"ok": False, "errorCode": "INTERNAL", "message": str(err)}
             failed = True
-        send({"jsonrpc": "2.0", "id": request_id, "result": {
+        return {"jsonrpc": "2.0", "id": request_id, "result": {
             "content": [{"type": "text", "text": json.dumps(payload, ensure_ascii=False, indent=2)}],
             "structuredContent": payload,
             "isError": failed,
-        }})
-        return
+        }}
 
     if request_id is None:
-        return
+        return None
 
-    send({"jsonrpc": "2.0", "id": request_id, "error": {"code": -32601, "message": "method not found: %s" % method}})
+    return {"jsonrpc": "2.0", "id": request_id, "error": {"code": -32601, "message": "method not found: %s" % method}}
+
+
+def handle_request(request):
+    response = dispatch_request(request)
+    if response is not None:
+        send(response)
 
 
 def selftest():
