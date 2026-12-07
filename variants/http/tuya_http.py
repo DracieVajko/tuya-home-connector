@@ -15,19 +15,28 @@ import http.server
 import json
 import os
 import secrets
+import socket
 import socketserver
 import sys
+import threading
 import time
 from http import HTTPStatus
 from urllib.parse import urlparse
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 MCP_DIR = os.path.join(os.path.dirname(HERE), "mcp")
-if MCP_DIR not in sys.path:
-    sys.path.insert(0, MCP_DIR)
 
-import tuya_mcp  # noqa: E402
 
+def _load_tuya_mcp():
+    """Import the sibling MCP variant by path, without mutating sys.path."""
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("tuya_mcp", os.path.join(MCP_DIR, "tuya_mcp.py"))
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+tuya_mcp = _load_tuya_mcp()
 SERVER_NAME = "tuya-http"
 DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 8787
@@ -115,6 +124,8 @@ def resolve_config(argv):
         "port": port,
         "path": path,
         "token": token,
+        "max_concurrent": int(env.get("TUYA_HTTP_MAX_CONCURRENT") or 8),
+        "body_limit": int(env.get("TUYA_HTTP_BODY_LIMIT") or DEFAULT_BODY_LIMIT),
         "require_auth": require_auth,
         "allowed_origins": allowed_origins,
         "public_hosts": public_hosts,
@@ -133,15 +144,12 @@ def hostname_of(host_header):
 
 
 def build_allowed_hosts(config):
-    allowed = {"127.0.0.1", "localhost", "::1", socket.gethostname().lower() if False else __import__("socket").gethostname().lower()}
+    allowed = {"127.0.0.1", "localhost", "::1", socket.gethostname().lower()}
     if config["host"] and config["host"] not in ("0.0.0.0", "::"):
         allowed.add(config["host"].lower())
     for host in config["public_hosts"]:
         allowed.add(host.lower())
     return allowed
-
-
-import socket  # noqa: E402
 
 
 def origin_allowed(origin, allowed_origins):
@@ -154,9 +162,7 @@ def origin_allowed(origin, allowed_origins):
 
 
 def bearer_matches(header, token):
-    if not token:
-        return True
-    if not isinstance(header, str):
+    if not token or not isinstance(header, str):
         return False
     import re
     match = re.match(r"Bearer\s+(.+)", header.strip(), re.IGNORECASE)
@@ -172,7 +178,7 @@ def bearer_matches(header, token):
 class SessionStore:
     def __init__(self):
         self._sessions = {}
-        self._lock = __import__("threading").Lock()
+        self._lock = threading.Lock()
 
     def create(self):
         sid = secrets.token_hex(32)
@@ -194,12 +200,14 @@ class SessionStore:
         with self._lock:
             self._sessions.pop(sid, None)
 
+    def delete_if_known(self, sid):
+        """Delete a known session; True when it existed. Expiry does not matter here."""
+        with self._lock:
+            return self._sessions.pop(sid, None) is not None
+
     def count(self):
         with self._lock:
             return len(self._sessions)
-
-
-import threading  # noqa: E402
 
 
 class Handler(http.server.BaseHTTPRequestHandler):
@@ -253,12 +261,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if not self._auth_ok():
             return
         sid = self.headers.get("Mcp-Session-Id")
-        if not isinstance(sid, str) or not self.server.sessions.touch(sid):
-            # allow delete of known session even if expired? require known
-            if sid not in self.server.sessions._sessions:
-                self._json(404, {"error": "unknown session"})
-                return
-        self.server.sessions.delete(sid)
+        if not isinstance(sid, str) or not self.server.sessions.delete_if_known(sid):
+            self._json(404, {"error": "unknown session"})
+            return
         self.send_response(HTTPStatus.NO_CONTENT)
         self.send_header("Content-Length", "0")
         self.send_header("Cache-Control", "no-store")
@@ -276,15 +281,14 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if not self._auth_ok():
             return
 
-        if self.server.active >= self.server.config.get("max_concurrent", 8):
+        if not self.server.slots.acquire(blocking=False):
             self._json(429, {"error": "too many concurrent requests"}, {"Retry-After": "1"})
             return
 
-        self.server.active += 1
         try:
             self._handle_post()
         finally:
-            self.server.active -= 1
+            self.server.slots.release()
 
     def _handle_post(self):
         config = self.server.config
@@ -332,16 +336,14 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self._json(400, {"jsonrpc": "2.0", "id": message.get("id"), "error": {"code": -32600, "message": "Invalid Request: jsonrpc 2.0 and method are required"}})
             return
 
-        is_notification = message.get("id") is None and "id" not in message
-        # MCP uses absence of id for notifications; but JSON-RPC allows id null for requests? Treat id None as notification only if key absent.
-        if "id" not in message:
-            is_notification = True
+        # MCP marks a notification by leaving "id" out; id:null is still a request.
+        is_notification = "id" not in message
 
         if is_notification:
             try:
                 tuya_mcp.dispatch_request(message)
-            except Exception:
-                pass
+            except Exception as err:  # a notification has no reply to carry the error
+                sys.stderr.write("notification failed: %s\n" % err)
             self._empty(202)
             return
 
@@ -358,7 +360,14 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 self._json(404, {"jsonrpc": "2.0", "id": message.get("id"), "error": {"code": -32001, "message": "Unknown or expired session"}})
                 return
 
-        response_message = tuya_mcp.dispatch_request(message)
+        try:
+            response_message = tuya_mcp.dispatch_request(message)
+        except Exception as err:  # answer with a JSON-RPC error instead of dropping the connection
+            sys.stderr.write("dispatch failed: %s\n" % err)
+            response_message = {
+                "jsonrpc": "2.0", "id": message.get("id"),
+                "error": {"code": -32603, "message": "internal error"},
+            }
         headers = {"Mcp-Session-Id": sid} if is_initialize else {}
         self._json(200, response_message, headers)
 
@@ -380,6 +389,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
     def _auth_ok(self):
         token = self.server.config["token"]
+        if not token:
+            return True
         if not bearer_matches(self.headers.get("Authorization"), token):
             self._json(401, {"error": "unauthorized"}, {"WWW-Authenticate": 'Bearer realm="tuya-mcp"'})
             return False
@@ -393,6 +404,12 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(data)))
         self.send_header("Cache-Control", "no-store")
         self.send_header("X-Content-Type-Options", "nosniff")
+        if status >= 400:
+            # An early rejection happens before the request body is read. Keeping
+            # the connection alive would leave those bytes in the socket and the
+            # next request on it would be parsed from the middle of this body.
+            self.send_header("Connection", "close")
+            self.close_connection = True
         for key, value in extra_headers.items():
             self.send_header(key, value)
         self.end_headers()
@@ -422,7 +439,9 @@ class AppServer(ThreadingServer):
         self.config = config
         self.allowed_hosts = build_allowed_hosts(config)
         self.sessions = SessionStore()
-        self.active = 0
+        # A semaphore, not a counter: check-then-increment on an int races
+        # between handler threads and lets more requests in than the limit.
+        self.slots = threading.BoundedSemaphore(config.get("max_concurrent", 8))
         super().__init__((config["host"], config["port"]), Handler)
 
 
@@ -492,6 +511,8 @@ Environment:
   TUYA_HTTP_REQUIRE_AUTH=1
   TUYA_HTTP_ALLOWED_ORIGINS=https://claude.ai,https://claude.com
   TUYA_HTTP_PUBLIC_HOST=tuya.example.com
+  TUYA_HTTP_MAX_CONCURRENT=8 (concurrent POST limit)
+  TUYA_HTTP_BODY_LIMIT=1048576 (max request body bytes)
 
 Tuya credentials use the same TUYA_API_KEY / TUYA_REGION variables as the
 stdio server. A non-loopback bind requires a bearer token.

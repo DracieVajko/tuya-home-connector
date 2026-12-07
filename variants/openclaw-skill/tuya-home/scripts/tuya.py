@@ -16,7 +16,6 @@ import os
 import re
 import sys
 import json
-import time
 
 DEVICE_ID = re.compile(r"^[A-Za-z0-9_-]{4,64}$")
 

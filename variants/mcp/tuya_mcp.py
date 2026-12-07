@@ -218,7 +218,16 @@ _verified = {"region": None, "base": None}
 
 def centres():
     if BASE_OVERRIDE:
-        return [("override", BASE_OVERRIDE.rstrip("/"))]
+        base = BASE_OVERRIDE.rstrip("/")
+        # urllib follows any scheme it is given, including file://. The override
+        # exists for tests and proxies, so only http(s) may reach urlopen.
+        if not base.lower().startswith(("http://", "https://")):
+            raise TuyaFailure(
+                "INVALID_CONFIG",
+                "TUYA_BASE must be an http:// or https:// URL.",
+                "Use e.g. http://127.0.0.1:8080 for a local proxy.",
+            )
+        return [("override", base)]
     if PINNED:
         for region, base in DATA_CENTRES:
             if region == PINNED:
@@ -753,7 +762,8 @@ def dispatch_request(request):
     request_id = request.get("id")
 
     if method == "initialize":
-        asked = (request.get("params") or {}).get("protocolVersion")
+        params = request.get("params")
+        asked = params.get("protocolVersion") if isinstance(params, dict) else None
         version = asked if asked in PROTOCOL_VERSIONS else DEFAULT_PROTOCOL
         return {"jsonrpc": "2.0", "id": request_id, "result": {
             "protocolVersion": version,
@@ -772,7 +782,9 @@ def dispatch_request(request):
         return {"jsonrpc": "2.0", "id": request_id, "result": {"tools": TOOL_LIST}}
 
     if method == "tools/call":
-        params = request.get("params") or {}
+        params = request.get("params")
+        if not isinstance(params, dict):
+            params = {}
         name = params.get("name")
         args = params.get("arguments") or {}
         spec = TOOL_SPECS.get(name)
@@ -818,7 +830,6 @@ def selftest():
             if not tool.get(field):
                 problems.append("tool %s is missing %s" % (tool.get("name"), field))
 
-    burst = TuyaFailure("RATE_LIMITED", "x", transient=True)
     if not is_burst("同时进行的网络请求已达上限(4),请等在途请求返回"):
         problems.append("burst message not recognised in Chinese")
     if not is_burst("concurrent requests upper limit"):
@@ -829,10 +840,9 @@ def selftest():
     if as_array({"rooms": [1, 2]}, "rooms") != [1, 2]:
         problems.append("as_array failed on a rooms payload")
 
-    for bad in ({"code": "NETWORK"},):
-        failure = TuyaFailure(bad["code"], "msg", "hint")
-        if failure.as_dict()["ok"] is not False:
-            problems.append("failure did not render as ok:false")
+    failure = TuyaFailure("NETWORK", "msg", "hint")
+    if failure.as_dict()["ok"] is not False:
+        problems.append("failure did not render as ok:false")
 
     log("tuya-home %s selftest" % SERVER_VERSION)
     log("tools: " + ", ".join(t["name"] for t in TOOL_LIST))
@@ -867,7 +877,13 @@ def main(argv):
         except ValueError:
             log("ignoring a line that is not JSON")
             continue
-        handle_request(request)
+        if not isinstance(request, dict):
+            log("ignoring a JSON-RPC message that is not an object")
+            continue
+        try:
+            handle_request(request)
+        except Exception as err:  # one malformed message must not end the session
+            log("dispatch failed: %s" % err)
     return 0
 
 

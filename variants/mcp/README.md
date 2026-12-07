@@ -81,6 +81,24 @@ claude mcp add tuya --env TUYA_API_KEY=sk-your-key-here -- python3 /absolute/pat
 codex mcp add tuya --env TUYA_API_KEY=sk-your-key-here -- python3 /absolute/path/tuya_mcp.py
 ```
 
+### Unsloth Desktop / Unsloth Studio
+
+Unsloth's built-in MCP client accepts local (stdio) commands and remote HTTP
+servers.
+
+1. Open the **MCP** dialog from the chat toolbar and choose **Add custom MCP**.
+2. In **URL or executable** enter `python` (Windows) or `python3`, and add the
+   argument `/absolute/path/to/tuya_mcp.py`.
+3. Add `TUYA_API_KEY` and, if you want to skip probing, `TUYA_REGION` as
+   environment entries.
+4. **Test connection**, then **Add server**. Enable the server toggle and the
+   **Use MCP Servers** master toggle.
+
+Unsloth turns local commands off while **Remote access** or **LAN access** is
+on. In that mode run the HTTP variant (`../http/tuya_http.py`) bound to
+`127.0.0.1` and add its URL instead. See the Unsloth MCP guide:
+<https://unsloth.ai/docs/basics/mcp>.
+
 ## Environment
 
 | Variable | Required | Meaning |
