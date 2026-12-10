@@ -130,18 +130,29 @@ class TuyaError extends Error {
 
 /* ------------------------------------------------------------------ kv --- */
 
+// A snapshot makes many Tuya calls in a burst, and each one used to re-read
+// /kv just to resolve the data centre. A short TTL collapses that to one read;
+// a write invalidates it, so a settings change is picked up immediately after
+// the next kvPatch and within a couple of seconds otherwise.
+const KV_TTL_MS = 2000;
+let kvCache = { at: 0, value: null };
+
 async function kvGet() {
+  if (kvCache.value && Date.now() - kvCache.at < KV_TTL_MS) return kvCache.value;
   try {
     const r = await fetch('/kv');
     if (!r.ok) return {};
     const v = await r.json();
-    return v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+    const value = v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+    kvCache = { at: Date.now(), value: value };
+    return value;
   } catch (_) {
     return {};
   }
 }
 
 async function kvPatch(patch) {
+  kvCache = { at: 0, value: null };
   const current = await kvGet();
   const next = Object.assign({ schema: 1 }, current, patch);
   try {
@@ -149,6 +160,7 @@ async function kvPatch(patch) {
   } catch (_) {
     /* kv is a convenience cache here, never the source of truth */
   }
+  kvCache = { at: Date.now(), value: next };
   return next;
 }
 

@@ -161,6 +161,9 @@ def origin_allowed(origin, allowed_origins):
     return any(candidate.rstrip("/").lower() == normalized for candidate in allowed_origins)
 
 
+_EXPECTED_DIGESTS = {}
+
+
 def bearer_matches(header, token):
     if not token or not isinstance(header, str):
         return False
@@ -171,7 +174,10 @@ def bearer_matches(header, token):
     presented = match.group(1).strip()
     expected = token.strip()
     left = hashlib.sha256(presented.encode()).digest()
-    right = hashlib.sha256(expected.encode()).digest()
+    right = _EXPECTED_DIGESTS.get(expected)
+    if right is None:
+        right = hashlib.sha256(expected.encode()).digest()
+        _EXPECTED_DIGESTS[expected] = right
     return hmac.compare_digest(left, right)
 
 
@@ -212,6 +218,9 @@ class SessionStore:
 
 class Handler(http.server.BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
+    # Keep-alive connections hold a thread each; without a timeout an idle
+    # client leaks one thread (and its stack) per connection forever.
+    timeout = 30
     server_version = "tuya-http"
 
     def do_OPTIONS(self):

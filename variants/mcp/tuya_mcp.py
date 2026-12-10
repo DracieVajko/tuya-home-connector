@@ -326,12 +326,18 @@ def require_device_id(args):
     return clean
 
 
+_MODEL_CACHE = {}
+
+
 def load_model(device_id):
+    cached = _MODEL_CACHE.get(device_id)
+    if cached is not None:
+        return cached
     result = tuya("/v1.0/end-user/devices/%s/model" % device_id)
     raw = result.get("model") if isinstance(result, dict) and "model" in result else result
     if isinstance(raw, str):
         try:
-            return json.loads(raw)
+            model = json.loads(raw)
         except ValueError:
             raise TuyaFailure(
                 "BAD_MODEL",
@@ -339,7 +345,12 @@ def load_model(device_id):
                 "Retry once. If it repeats, open the device in the Tuya app and check it still exists.",
                 transient=True,
             )
-    return raw or {}
+    else:
+        model = raw or {}
+    # Models are static per device and a session is short-lived; the cache only
+    # avoids re-fetching the same model for every property of one device.
+    _MODEL_CACHE[device_id] = model
+    return model
 
 
 def model_properties(model):
