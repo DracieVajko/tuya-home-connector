@@ -4,10 +4,10 @@
   "name": "Tuya Home",
   "description": "See and control Tuya / Smart Life devices from Cindy: homes, rooms, live state, switches, brightness, temperature and modes. An off-by-default advanced mode can also create rooms, move devices and unbind one (permanent, needs re-pairing). The key stays in Cindy's vault.",
   "whenToUse": "Use when the user wants to see or change Tuya or Smart Life devices: lights, plugs, air conditioners, sensors, curtains. Asking what is switched on, how warm a room is, turning something on or off, setting brightness, temperature or mode, listing homes or rooms, or renaming a device.",
-  "version": "0.3.1",
+  "version": "0.3.2",
   "minCindyVersion": "0.1.137",
   "icon": "assets/icon.png",
-  "releaseNotes": "Follow-up to 0.3.0. Writes are never replayed after a server error or a garbled body; a probe that mixes rejections with silent centres no longer tells the user to create a new key; tool errors carry hint in its own field and panel replies use errorCode, the same envelope; asArray takes the payload key, scale conversion and device lookup each live in one place; the MCP server rounds applied values, retries a write only when it never reached Tuya, and validates device ids; check_manifest also verifies the kv keys, panel actions, tool table and error codes in both directions.",
+  "releaseNotes": "Follow-up to 0.3.1. The Tuya client now caches the access token, the detected data centre and the device model for a short time and invalidates them on a key change, so listing devices and reading a device no longer repeat the same sign-in and model calls. A 30 second socket timeout closes an idle keep-alive connection that used to hold a thread open. The MCP and HTTP variants share the same caching and the same timeout.",
   "entry": "main.js",
   "command": "tuya",
   "readme": {
