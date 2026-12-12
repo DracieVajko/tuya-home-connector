@@ -33,10 +33,11 @@ import socket
 import sys
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 
 SERVER_NAME = "tuya-home"
-SERVER_VERSION = "0.3.0"
+SERVER_VERSION = "0.4.0"
 
 PROTOCOL_VERSIONS = ("2025-06-18", "2025-03-26", "2024-11-05")
 DEFAULT_PROTOCOL = "2024-11-05"
@@ -414,6 +415,79 @@ def humanise(state):
     return state if isinstance(state, dict) else {}
 
 
+# --------------------------------------- weather, statistics, notify ---
+
+STATISTIC_TYPES = ("SUM", "COUNT", "MAX", "MIN", "MINUX")
+DEFAULT_WEATHER_CODES = ["w.temp", "w.humidity", "w.condition", "w.hour.7"]
+HOUR_STAMP = re.compile(r"^\d{10}$")
+DP_CODE = re.compile(r"^[A-Za-z0-9_.-]{1,64}$")
+
+
+def _hour_to_epoch(stamp):
+    """yyyyMMddHH (UTC) to seconds, for window validation."""
+    import datetime
+    return datetime.datetime(
+        int(stamp[0:4]), int(stamp[4:6]), int(stamp[6:8]), int(stamp[8:10]),
+        tzinfo=datetime.timezone.utc,
+    ).timestamp()
+
+
+def _require_hour_stamp(value, label):
+    text = str(value).strip() if isinstance(value, (str, int)) else ""
+    if not HOUR_STAMP.fullmatch(text):
+        raise TuyaFailure(
+            "INVALID_VALUE",
+            "%s must be an hourly timestamp in yyyyMMddHH form." % label,
+            "Example: 2026121208 for 12 December 2026, 08:00. The window may span at most 24 hours.",
+        )
+    return text
+
+
+def _compact(value, limit=500):
+    try:
+        text = json.dumps(value, ensure_ascii=False)
+    except (TypeError, ValueError):
+        text = str(value)
+    return text if len(text) <= limit else text[:limit] + "..."
+
+
+def _stats_lines(payload):
+    """Render an unknown Tuya payload compactly instead of guessing its shape.
+
+    The documented shapes are: statistics config = a list of
+    {dev_id, dp_code, statistic_type, interval}; statistics data = a list of
+    single-key {yyyyMMddHH: "value"} objects; weather = {data: {...}, expiration}.
+    """
+    rows = payload if isinstance(payload, list) else (
+        payload.get("data") if isinstance(payload, dict) and isinstance(payload.get("data"), list) else []
+    )
+    if rows:
+        lines = []
+        for row in rows[:48]:
+            if isinstance(row, dict):
+                if "time" in row or "value" in row:
+                    lines.append("  %s: %s" % (row.get("time", "?"), _compact(row.get("value"))))
+                    continue
+                if len(row) == 1:
+                    key, value = next(iter(row.items()))
+                    lines.append("  %s: %s" % (key, _compact(value, 160)))
+                    continue
+            lines.append("  " + _compact(row, 160))
+        return lines
+    if isinstance(payload, dict):
+        lines = []
+        nested = payload.get("data")
+        if isinstance(nested, dict):
+            for key, value in list(nested.items())[:48]:
+                lines.append("  %s: %s" % (key, _compact(value, 160)))
+        for key, value in payload.items():
+            if key == "data" and isinstance(nested, dict):
+                continue
+            lines.append("  %s: %s" % (key, _compact(value, 160)))
+        return lines[:48]
+    return ["  " + _compact(payload)]
+
+
 # ------------------------------------------------------------------ tools ---
 
 
@@ -693,6 +767,154 @@ def tool_rename_device(args):
     return {"ok": True, "device_id": device_id, "name": name, "summary": 'Renamed %s to "%s".' % (device_id, name)}
 
 
+def tool_tuya_stats(args):
+    action = args.get("action") or "config"
+
+    if action == "config":
+        payload = tuya("/v1.0/end-user/statistics/hour/config")
+        return {
+            "ok": True,
+            "action": "config",
+            "summary": "Statistics Tuya keeps for this account:\n" + "\n".join(_stats_lines(payload)),
+            "config": payload,
+        }
+
+    if action != "data":
+        raise TuyaFailure("INVALID_VALUE", 'action must be "config" or "data".',
+                          "Use config to see what Tuya aggregates, data to read a window.")
+
+    device_id = require_device_id(args)
+    dp_code = args.get("dp_code")
+    dp_code = dp_code.strip() if isinstance(dp_code, str) else ""
+    if not DP_CODE.fullmatch(dp_code):
+        raise TuyaFailure(
+            "INVALID_VALUE",
+            'dp_code is required for action "data" and must be a Tuya data-point code.',
+            'Call tuya_stats with action "config" first: it lists the data points that have statistics (often ele_usage).',
+        )
+    start = _require_hour_stamp(args.get("start_time"), "start_time")
+    end = _require_hour_stamp(args.get("end_time"), "end_time")
+    span_hours = (_hour_to_epoch(end) - _hour_to_epoch(start)) / 3600
+    if span_hours < 0 or span_hours > 24:
+        raise TuyaFailure(
+            "INVALID_VALUE",
+            "The window must not exceed 24 hours and end_time must not be before start_time, got %g hours." % span_hours,
+            "Tuya aggregates hourly data: pass end_time >= start_time and at most 24 hours apart.",
+        )
+    statistic_type = str(args.get("statistic_type") or "SUM").upper()
+    if statistic_type not in STATISTIC_TYPES:
+        raise TuyaFailure("INVALID_VALUE", "statistic_type must be one of " + ", ".join(STATISTIC_TYPES) + ".")
+
+    query = urllib.parse.urlencode({
+        "dev_id": device_id,
+        "dp_code": dp_code,
+        "statistic_type": statistic_type,
+        "start_time": start,
+        "end_time": end,
+    })
+    payload = tuya("/v1.0/end-user/statistics/hour/data?" + query)
+
+    return {
+        "ok": True,
+        "action": "data",
+        "device_id": device_id,
+        "dp_code": dp_code,
+        "statistic_type": statistic_type,
+        "start_time": start,
+        "end_time": end,
+        "summary": "%s (%s) on %s, %s-%s:\n%s" % (
+            dp_code, statistic_type, device_id, start, end, "\n".join(_stats_lines(payload))),
+        "data": payload,
+    }
+
+
+def tool_tuya_weather(args):
+    try:
+        lat = float(args.get("lat"))
+        lon = float(args.get("lon"))
+    except (TypeError, ValueError):
+        raise TuyaFailure("INVALID_VALUE", "lat and lon must be numbers.",
+                          "Pass the coordinates the user gave, e.g. 48.15 and 17.11.")
+    if not -90 <= lat <= 90:
+        raise TuyaFailure("INVALID_VALUE", "lat must be a number from -90 to 90.")
+    if not -180 <= lon <= 180:
+        raise TuyaFailure("INVALID_VALUE", "lon must be a number from -180 to 180.")
+
+    codes = args.get("codes")
+    if codes is None:
+        codes = list(DEFAULT_WEATHER_CODES)
+    elif not isinstance(codes, list) or not 1 <= len(codes) <= 20:
+        raise TuyaFailure("INVALID_VALUE", "codes must be 1 to 20 weather attribute names.",
+                          'Example: ["w.temp", "w.humidity"]. Omit for the default set.')
+    else:
+        clean = []
+        for code in codes:
+            text = code.strip() if isinstance(code, str) else ""
+            if not re.fullmatch(r"[A-Za-z0-9_.]{1,32}", text):
+                raise TuyaFailure("INVALID_VALUE", "Invalid weather code %r." % (code,),
+                                  "Codes look like w.temp or w.hour.7.")
+            clean.append(text)
+        codes = clean
+
+    query = urllib.parse.urlencode({"lat": lat, "lon": lon, "codes": json.dumps(codes)})
+    payload = tuya("/v1.0/end-user/services/weather/recent?" + query)
+
+    return {
+        "ok": True,
+        "lat": lat,
+        "lon": lon,
+        "codes": codes,
+        "summary": "Weather at %s, %s:\n%s" % (lat, lon, "\n".join(_stats_lines(payload))),
+        "weather": payload,
+    }
+
+
+def tool_tuya_notify(args):
+    channel = args.get("channel")
+    channel = channel.strip().lower() if isinstance(channel, str) else ""
+    if channel not in ("sms", "voice", "mail", "push"):
+        raise TuyaFailure(
+            "INVALID_VALUE",
+            "channel must be sms, voice, mail or push.",
+            "These are the self-send channels Tuya offers: an SMS, a voice call, an e-mail or an app push to the account owner.",
+        )
+    message = args.get("message")
+    message = message.strip() if isinstance(message, str) else ""
+    if not 1 <= len(message) <= 500:
+        raise TuyaFailure("INVALID_VALUE", "message must be 1 to 500 characters.",
+                          "Pass exactly what the user wants to say.")
+    if args.get("confirm") is not True:
+        raise TuyaFailure(
+            "CONFIRMATION_REQUIRED",
+            "Refusing to send a %s message without confirm: true." % channel,
+            "This sends a real message (SMS and voice calls may cost money) to the user. Ask them first, then repeat the call with confirm: true.",
+        )
+
+    subject = None
+    if channel in ("mail", "push"):
+        subject = args.get("subject")
+        subject = subject.strip() if isinstance(subject, str) else ""
+        if not 1 <= len(subject) <= 100:
+            raise TuyaFailure("INVALID_VALUE", "subject is required for %s and must be 1 to 100 characters." % channel,
+                              "Short title of the message.")
+        body = {"subject": subject, "content": message}
+    else:
+        body = {"message": message}
+
+    result = tuya("/v1.0/end-user/services/%s/self-send" % channel, method="POST", body=body)
+
+    label = {"sms": "SMS", "voice": "voice call", "mail": "e-mail", "push": "push notification"}[channel]
+    return {
+        "ok": True,
+        "channel": channel,
+        "subject": subject,
+        "message": message,
+        "summary": "Sent a %s to your Tuya account%s: %s" % (
+            label, ' ("%s")' % subject if subject else "", message),
+        "result": result,
+    }
+
+
 TOOL_SPECS = {
     "tuya_status": {
         "fn": tool_tuya_status,
@@ -753,6 +975,54 @@ TOOL_SPECS = {
                 "name": {"type": "string", "description": "New display name, 1 to 40 characters."},
             },
             "required": ["device_id", "name"],
+        },
+    },
+    "tuya_stats": {
+        "fn": tool_tuya_stats,
+        "description": "Hourly statistics Tuya keeps for devices: which data points have statistics, and their hourly aggregates (SUM, COUNT, MAX, MIN, MINUX) over a window of at most 24 hours. Read-only; use it for energy use (often ele_usage), not for live state.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "action": {"type": "string", "enum": ["config", "data"],
+                           "description": "config (default) lists what Tuya aggregates; data reads one window."},
+                "device_id": {"type": "string", "description": "Device id from list_devices. Required for action=data."},
+                "dp_code": {"type": "string", "description": "Data-point code, e.g. ele_usage. Required for action=data."},
+                "statistic_type": {"type": "string", "enum": ["SUM", "COUNT", "MAX", "MIN", "MINUX"],
+                                   "description": "Aggregate to read. Default SUM."},
+                "start_time": {"type": "string", "description": "Window start as yyyyMMddHH, e.g. 2026121208."},
+                "end_time": {"type": "string", "description": "Window end as yyyyMMddHH, at most 24 hours after start_time."},
+            },
+            "required": [],
+        },
+    },
+    "tuya_weather": {
+        "fn": tool_tuya_weather,
+        "description": "Current weather for a latitude/longitude from Tuya's weather service: temperature, humidity, condition and the hourly forecast by default.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "lat": {"type": "number", "description": "Latitude, -90 to 90."},
+                "lon": {"type": "number", "description": "Longitude, -180 to 180."},
+                "codes": {"type": "array", "items": {"type": "string"},
+                          "description": 'Weather attributes, e.g. ["w.temp", "w.humidity"]. Omit for the default set.'},
+            },
+            "required": ["lat", "lon"],
+        },
+    },
+    "tuya_notify": {
+        "fn": tool_tuya_notify,
+        "description": "Send a message to the account owner through Tuya: SMS, voice call, e-mail or app push. It really sends and SMS/voice may cost money, so only call it when the user explicitly asked, with confirm: true.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "channel": {"type": "string", "enum": ["sms", "voice", "mail", "push"],
+                            "description": "How to send it."},
+                "message": {"type": "string", "description": "What to send, 1 to 500 characters, verbatim from the user."},
+                "subject": {"type": "string", "description": "Title, required for mail and push, 1 to 100 characters."},
+                "confirm": {"type": "boolean",
+                            "description": "Must be true. Set it only after the user asked for this message."},
+            },
+            "required": ["channel", "message", "confirm"],
         },
     },
 }
@@ -833,8 +1103,8 @@ def selftest():
     """Local checks that need no key and no network."""
     problems = []
 
-    if len(TOOL_LIST) != 6:
-        problems.append("expected 6 tools, got %d" % len(TOOL_LIST))
+    if len(TOOL_LIST) != 9:
+        problems.append("expected 9 tools, got %d" % len(TOOL_LIST))
 
     for tool in TOOL_LIST:
         for field in ("name", "description", "inputSchema"):

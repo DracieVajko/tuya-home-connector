@@ -95,6 +95,18 @@ function makeCloud(state, opts) {
     if (url === DC['us-w'] + '/v1.0/end-user/devices/' + LIGHT + '/attribute') {
       return ok({ renamed: JSON.parse(request.body).name });
     }
+    if (url === DC['us-w'] + '/v1.0/end-user/statistics/hour/config') {
+      return ok([{ dev_id: LIGHT, dp_id: 17, dp_code: 'ele_usage', statistic_type: 'SUM', interval: 'hour' }]);
+    }
+    if (url.startsWith(DC['us-w'] + '/v1.0/end-user/statistics/hour/data?')) {
+      return ok([{ '2026121208': '12.5' }]);
+    }
+    if (url.startsWith(DC['us-w'] + '/v1.0/end-user/services/weather/recent?')) {
+      return ok({ data: { 'w.temp.0': 21, 'w.humidity.0': 55 }, expiration: 15 });
+    }
+    if (url === DC['us-w'] + '/v1.0/end-user/services/push/self-send') {
+      return ok({ sent: true, body: JSON.parse(request.body) });
+    }
     if (url === DC['us-w'] + '/v1.0/homes/home-1/room') {
       if (o.denyRoomCreate) return fail(1010, 'token invalid');
       return ok({ room_id: 'room-9' });
@@ -495,6 +507,96 @@ console.log('ok  warm write costs one request (rate-limit friendly)');
   assert.equal(channel.last.ok, false, 'malformed id is refused');
   assert.equal(channel.last.errorCode, 'INVALID_DEVICE', 'panel toggle validates device_id, got ' + channel.last.errorCode);
   console.log('ok  panel toggle validates device_id');
+}
+
+// 20. Hourly statistics: config first, then a bounded data window with the
+//     documented query names. A window over 24 hours is refused locally.
+{
+  const c = makeCloud(state);
+  const h = boot(c.fetchImpl);
+
+  const config = await h.callTool('tuya_stats', {}, 'call-stats-config');
+  assert.equal(config.ok, true, 'tuya_stats config succeeded: ' + config.message);
+  assert.match(config.result.summary, /ele_usage/);
+
+  const before = c.calls.length;
+  const data = await h.callTool('tuya_stats', {
+    action: 'data', device_id: LIGHT, dp_code: 'ele_usage',
+    start_time: '2026121208', end_time: '2026121212'
+  }, 'call-stats-data');
+  assert.equal(data.ok, true, 'tuya_stats data succeeded: ' + data.message);
+  const statsCall = c.calls[c.calls.length - 1];
+  assert.match(statsCall.url, /dev_id=dev_light_0001/);
+  assert.match(statsCall.url, /dp_code=ele_usage/);
+  assert.match(statsCall.url, /statistic_type=SUM/);
+  assert.match(statsCall.url, /start_time=2026121208/);
+  assert.match(statsCall.url, /end_time=2026121212/);
+  assert.match(data.result.summary, /12\.5/);
+
+  const tooWide = await h.callTool('tuya_stats', {
+    action: 'data', device_id: LIGHT, dp_code: 'ele_usage',
+    start_time: '2026121208', end_time: '2026121309'
+  }, 'call-stats-wide');
+  assert.equal(tooWide.ok, false);
+  assert.equal(tooWide.errorCode, 'INVALID_VALUE');
+  assert.equal(c.calls.length, before + 1, 'the refused window sent no request');
+
+  const badStamp = await h.callTool('tuya_stats', {
+    action: 'data', device_id: LIGHT, dp_code: 'ele_usage',
+    start_time: '12.12.2026', end_time: '2026121212'
+  }, 'call-stats-stamp');
+  assert.equal(badStamp.errorCode, 'INVALID_VALUE');
+
+  /* The documented contract allows end_time == start_time. */
+  const sameHour = await h.callTool('tuya_stats', {
+    action: 'data', device_id: LIGHT, dp_code: 'ele_usage',
+    start_time: '2026121208', end_time: '2026121208'
+  }, 'call-stats-same');
+  assert.equal(sameHour.ok, true, 'an equal start and end is accepted: ' + sameHour.message);
+  console.log('ok  tuya_stats reads config and a bounded hourly window');
+}
+
+// 21. Weather: coordinates are validated and the attribute list is encoded.
+{
+  const c = makeCloud(state);
+  const h = boot(c.fetchImpl);
+  const weather = await h.callTool('tuya_weather', { lat: 48.15, lon: 17.11 }, 'call-weather');
+  assert.equal(weather.ok, true, 'tuya_weather succeeded: ' + weather.message);
+  const call = c.calls[c.calls.length - 1];
+  assert.match(call.url, /lat=48\.15/);
+  assert.match(call.url, /lon=17\.11/);
+  assert.match(call.url, /codes=%5B%22w\.temp%22/);
+  assert.match(weather.result.summary, /w\.temp\.0: 21/);
+  assert.match(weather.result.summary, /expiration: 15/);
+
+  const before = c.calls.length;
+  const bad = await h.callTool('tuya_weather', { lat: 123, lon: 0 }, 'call-weather-bad');
+  assert.equal(bad.errorCode, 'INVALID_VALUE');
+  assert.equal(c.calls.length, before, 'bad coordinates send no request');
+  console.log('ok  tuya_weather validates coordinates and encodes codes');
+}
+
+// 22. Notifications send only after an explicit confirmation, and the body
+//     matches Tuya's per-channel shape.
+{
+  const c = makeCloud(state);
+  const h = boot(c.fetchImpl);
+
+  const unconfirmed = await h.callTool('tuya_notify', { channel: 'push', message: 'hi', subject: 'Test' }, 'call-notify-no');
+  assert.equal(unconfirmed.ok, false);
+  assert.equal(unconfirmed.errorCode, 'CONFIRMATION_REQUIRED');
+  assert.equal(c.calls.filter((x) => x.url.endsWith('/self-send')).length, 0, 'nothing was sent');
+
+  const sent = await h.callTool('tuya_notify', {
+    channel: 'push', message: 'The oven is done', subject: 'Kitchen', confirm: true
+  }, 'call-notify');
+  assert.equal(sent.ok, true, 'tuya_notify succeeded: ' + sent.message);
+  const post = c.calls.find((x) => x.url.endsWith('/push/self-send'));
+  assert.deepEqual(JSON.parse(post.body), { subject: 'Kitchen', content: 'The oven is done' });
+
+  const noSubject = await h.callTool('tuya_notify', { channel: 'mail', message: 'x', confirm: true }, 'call-notify-mail');
+  assert.equal(noSubject.errorCode, 'INVALID_VALUE', 'mail needs a subject');
+  console.log('ok  tuya_notify needs confirmation and builds the channel body');
 }
 
 console.log('\nall smoke checks passed');

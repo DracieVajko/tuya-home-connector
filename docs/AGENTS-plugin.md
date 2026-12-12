@@ -75,7 +75,7 @@ host version this was built against and can be lowered after checking a changelo
 
 | File | Role |
 |---|---|
-| `ghost.json` | manifest: 9 tools, 7 hosts, 1 vault secret, panel, settings, bundled skill |
+| `ghost.json` | manifest: 12 tools, 7 hosts, 1 vault secret, panel, settings, bundled skill |
 | `main.js` | sandbox brain: REST calls, host discovery, model cache, validation, panel bridge |
 | `panel.html/.js/.css` | left-sidebar device list; talks to `main.js` over `BroadcastChannel` only |
 | `settings.html/.js` | key entry, data-centre pin, connection test |

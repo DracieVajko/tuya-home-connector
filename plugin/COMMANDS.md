@@ -17,6 +17,25 @@ before writing.
 | `create_room("name")` | Creates a room; the same name returns the existing room with `created: false`. Advanced, off by default. |
 | `assign_device_room(device_id, room_id)` | Moves one device into a room. Advanced, off by default. |
 | `remove_device(device_id, confirm_device_id)` | Unbinds a device from the cloud and the account — permanent. Advanced, off by default. |
+| `tuya_stats({action, device_id, dp_code, statistic_type, start_time, end_time})` | Hourly aggregates Tuya keeps: `config` lists the data points, `data` reads a window of at most 24 hours (`yyyyMMddHH`). Read-only. |
+| `tuya_weather(lat, lon, codes?)` | Current weather and the hourly forecast for a place. Read-only. |
+| `tuya_notify(channel, message, subject?, confirm)` | Sends an SMS, voice call, e-mail or app push to the account owner. Really sends; refuses without `confirm: true`. |
+
+## Statistics, weather and notifications
+
+- **Energy statistics.** `tuya_stats` with `action: "config"` shows which devices
+  and data points Tuya aggregates; `action: "data"` takes `device_id`, `dp_code`
+  (often `ele_usage`), `statistic_type` (`SUM` default, or `COUNT`/`MAX`/`MIN`/
+  `MINUX`) and an hourly window `start_time`–`end_time` of at most 24 hours.
+  Times are `yyyyMMddHH`, e.g. `2026121208`.
+- **Weather.** `tuya_weather` needs `lat` and `lon`; `codes` narrows the
+  attributes (`w.temp`, `w.humidity`, `w.condition`, `w.hour.7` by default).
+- **Notifications.** `tuya_notify` is a self-send: it messages the account owner,
+  never a third party. SMS and voice calls may cost money, so it refuses unless
+  `confirm: true`, and that must only follow an explicit request from the user.
+
+Live event subscription and camera capture are not tools here: the plugin cannot
+hold a WebSocket or poll, so use the official `tuya` CLI for `subscribe` and `ipc`.
 
 ## Automation pattern
 

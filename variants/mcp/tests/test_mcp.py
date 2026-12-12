@@ -112,7 +112,7 @@ def main():
 
     listing = client.request("tools/list")
     tools = (listing.get("result") or {}).get("tools") or []
-    check(len(tools) == 6, "six tools are listed, got %d" % len(tools))
+    check(len(tools) == 9, "nine tools are listed, got %d" % len(tools))
     check(all(t.get("description") for t in tools), "every tool has a description")
     check(all(t.get("inputSchema") for t in tools), "every tool has an input schema")
 
@@ -182,6 +182,43 @@ def main():
 
     empty_name, _ = client.call("rename_device", {"device_id": fake_tuya.LIGHT, "name": "   "})
     check(empty_name.get("errorCode") == "INVALID_VALUE", "an empty name is refused")
+
+    # 5b. hour statistics
+    stats_config, _ = client.call("tuya_stats")
+    check(stats_config.get("ok") is True, "tuya_stats config works")
+    check("ele_usage" in stats_config.get("summary", ""), "the config names the data point")
+    stats_data, _ = client.call("tuya_stats", {
+        "action": "data", "device_id": fake_tuya.LIGHT, "dp_code": "ele_usage",
+        "start_time": "2026121208", "end_time": "2026121212",
+    })
+    check(stats_data.get("ok") is True, "tuya_stats data works")
+    check(stats_data.get("statistic_type") == "SUM", "SUM is the default aggregate")
+    check("12.5" in stats_data.get("summary", ""), "the value is rendered")
+    too_wide, _ = client.call("tuya_stats", {
+        "action": "data", "device_id": fake_tuya.LIGHT, "dp_code": "ele_usage",
+        "start_time": "2026121208", "end_time": "2026121309",
+    })
+    check(too_wide.get("errorCode") == "INVALID_VALUE", "a window over 24 hours is refused")
+
+    # 5c. weather
+    weather, _ = client.call("tuya_weather", {"lat": 48.15, "lon": 17.11})
+    check(weather.get("ok") is True, "tuya_weather works")
+    check(weather.get("codes") == ["w.temp", "w.humidity", "w.condition", "w.hour.7"],
+          "the default attribute set is used")
+    bad_weather, _ = client.call("tuya_weather", {"lat": 123, "lon": 0})
+    check(bad_weather.get("errorCode") == "INVALID_VALUE", "bad coordinates are refused")
+
+    # 5d. notifications need an explicit confirmation
+    unconfirmed, _ = client.call("tuya_notify", {"channel": "push", "message": "hi", "subject": "Test"})
+    check(unconfirmed.get("errorCode") == "CONFIRMATION_REQUIRED", "an unconfirmed notification is refused")
+    before_notify = len(fake_tuya.STATE.notified)
+    notified, _ = client.call("tuya_notify", {
+        "channel": "push", "message": "The oven is done", "subject": "Kitchen", "confirm": True,
+    })
+    check(notified.get("ok") is True, "a confirmed notification is sent")
+    check(len(fake_tuya.STATE.notified) == before_notify + 1, "it reached the API exactly once")
+    check(fake_tuya.STATE.notified[-1] == {"subject": "Kitchen", "content": "The oven is done"},
+          "the push body carries subject and content")
 
     unknown = client.request("tools/call", {"name": "no_such_tool", "arguments": {}})
     check((unknown.get("result") or {}).get("isError") is True,

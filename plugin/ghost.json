@@ -4,10 +4,10 @@
   "name": "Tuya Home",
   "description": "See and control Tuya / Smart Life devices from Cindy: homes, rooms, live state, switches, brightness, temperature and modes. An off-by-default advanced mode can also create rooms, move devices and unbind one (permanent, needs re-pairing). The key stays in Cindy's vault.",
   "whenToUse": "Use when the user wants to see or change Tuya or Smart Life devices: lights, plugs, air conditioners, sensors, curtains. Asking what is switched on, how warm a room is, turning something on or off, setting brightness, temperature or mode, listing homes or rooms, or renaming a device.",
-  "version": "0.3.2",
+  "version": "0.4.0",
   "minCindyVersion": "0.1.137",
   "icon": "assets/icon.png",
-  "releaseNotes": "Follow-up to 0.3.1. The Tuya client now caches the access token, the detected data centre and the device model for a short time and invalidates them on a key change, so listing devices and reading a device no longer repeat the same sign-in and model calls. A 30 second socket timeout closes an idle keep-alive connection that used to hold a thread open. The MCP and HTTP variants share the same caching and the same timeout.",
+  "releaseNotes": "Adds three tools that cover what the official Tuya CLI offers beyond device control: tuya_stats reads Tuya's hourly aggregates (energy use and other data points) over a window of at most 24 hours, tuya_weather reads current weather and the hourly forecast for a place, and tuya_notify sends an SMS, voice call, e-mail or app push to the account owner after an explicit confirmation. Live event subscription and camera capture stay out of the plugin: the sandbox cannot hold a WebSocket or poll. The MCP variant gets the same three tools.",
   "entry": "main.js",
   "command": "tuya",
   "readme": {
@@ -165,6 +165,114 @@
         "required": [
           "device_id",
           "confirm_device_id"
+        ]
+      }
+    },
+    {
+      "name": "tuya_stats",
+      "description": "Hourly statistics Tuya keeps for devices: which data points have statistics, and their hourly aggregates (SUM, COUNT, MAX, MIN, MINUX) over a window of at most 24 hours. Read-only. Use it for energy use (often the ele_usage data point), not for live state: get_device is the live read.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "action": {
+            "type": "string",
+            "enum": [
+              "config",
+              "data"
+            ],
+            "description": "config (default) lists the devices and data points Tuya aggregates; data reads one window."
+          },
+          "device_id": {
+            "type": "string",
+            "description": "Device id from list_devices. Required for action=data."
+          },
+          "dp_code": {
+            "type": "string",
+            "description": "Data-point code, e.g. ele_usage. Required for action=data; action=config shows which exist."
+          },
+          "statistic_type": {
+            "type": "string",
+            "enum": [
+              "SUM",
+              "COUNT",
+              "MAX",
+              "MIN",
+              "MINUX"
+            ],
+            "description": "Aggregate to read. Default SUM."
+          },
+          "start_time": {
+            "type": "string",
+            "description": "Window start as yyyyMMddHH, e.g. 2026121208. Required for action=data."
+          },
+          "end_time": {
+            "type": "string",
+            "description": "Window end as yyyyMMddHH, at most 24 hours after start_time."
+          }
+        }
+      }
+    },
+    {
+      "name": "tuya_weather",
+      "description": "Current weather for a latitude/longitude from Tuya's weather service: temperature, humidity, condition and the hourly forecast by default. Read-only. Use when the user asks what the weather is like at a place.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "lat": {
+            "type": "number",
+            "description": "Latitude, -90 to 90."
+          },
+          "lon": {
+            "type": "number",
+            "description": "Longitude, -180 to 180."
+          },
+          "codes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Weather attributes, e.g. [\"w.temp\", \"w.humidity\"]. Omit for temperature, humidity, condition and the 7-hour forecast."
+          }
+        },
+        "required": [
+          "lat",
+          "lon"
+        ]
+      }
+    },
+    {
+      "name": "tuya_notify",
+      "description": "Send a message to the user through their own Tuya account: an SMS, a voice call, an e-mail or an app push notification. It really sends, and SMS or voice calls may cost money, so only call it after the user explicitly asked, and pass confirm: true. The message goes to the account owner, never to a third party.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "channel": {
+            "type": "string",
+            "enum": [
+              "sms",
+              "voice",
+              "mail",
+              "push"
+            ],
+            "description": "How to send it."
+          },
+          "message": {
+            "type": "string",
+            "description": "What to send, 1 to 500 characters, verbatim from the user."
+          },
+          "subject": {
+            "type": "string",
+            "description": "Title, required for mail and push, 1 to 100 characters."
+          },
+          "confirm": {
+            "type": "boolean",
+            "description": "Must be true. Set it only after the user asked for this message; the call is refused otherwise."
+          }
+        },
+        "required": [
+          "channel",
+          "message",
+          "confirm"
         ]
       }
     },

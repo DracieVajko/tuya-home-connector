@@ -19,6 +19,9 @@ than 3.8 and tested on 3.14; if you need an older interpreter, run
 | `get_device` | Current values plus the properties the device accepts, with ranges and units |
 | `set_device` | Change properties, validated against the device's own model before anything is sent |
 | `rename_device` | Rename a device (this changes the Tuya app too) |
+| `tuya_stats` | Hourly aggregates Tuya keeps (`config` lists data points, `data` reads up to 24 hours) |
+| `tuya_weather` | Current weather and hourly forecast for a latitude/longitude |
+| `tuya_notify` | Send yourself an SMS, voice call, e-mail or app push (requires `confirm: true`) |
 
 ## Install
 
@@ -128,6 +131,9 @@ device will fail. Do those in the Tuya app. The server does not pretend
 otherwise — it reports `PERMISSION` or `AUTH` with an explanation rather than
 retrying.
 
+Real-time event subscription (`subscribe`) and camera capture (`ipc`) are not
+MCP tools here; the official `tuya` CLI covers them.
+
 ## Troubleshooting
 
 Every failure comes back as `{"ok": false, "errorCode": ..., "message": ...}` and
@@ -152,7 +158,7 @@ converted — read the range from `get_device` and compute inside it.
 No key and no internet needed:
 
 ```bash
-python3 tuya_mcp.py --selftest          # 20 local sanity checks
+python3 tuya_mcp.py --selftest          # local sanity checks, no key or network
 python3 tests/test_mcp.py               # end-to-end against a fake Tuya API
 python3 tuya_mcp.py --version
 ```

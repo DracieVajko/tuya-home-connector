@@ -79,12 +79,17 @@ rooms are a different namespace. Renaming a room does not rename the map, and
 the vacuum can use English map names while the home uses another language.
 Align them in the Tuya app if voice assistants should not hear two vocabularies.
 
-## The MCP variant exposes six tools on purpose
+## The MCP variant exposes nine tools on purpose
 
 `variants/mcp/tuya_mcp.py` has no room/assign/remove tools. That is not drift:
 those need project credentials, so a portable server built around an end-user
 key should not advertise them. The Cindy plugin keeps them behind an advanced
 setting; the portable server simply omits them.
+
+Both sides now also expose `tuya_stats` (hourly aggregates, at most 24 hours),
+`tuya_weather` and `tuya_notify` (self-send, requires `confirm: true`). Live
+subscription and camera capture stay out of both: the plugin sandbox cannot hold
+a WebSocket or poll, and the official `tuya` CLI already covers them.
 
 It is covered by `variants/mcp/tests/test_mcp.py`, which runs the server over
 stdio against a local fake Tuya API (`tests/fake_tuya.py`) and asserts: the tool

@@ -1277,6 +1277,238 @@ async function toolStatus(args, callId) {
   };
 }
 
+/* ------------------------------------------- weather, statistics, notify --- */
+
+const STATISTIC_TYPES = ['SUM', 'COUNT', 'MAX', 'MIN', 'MINUX'];
+const DEFAULT_WEATHER_CODES = ['w.temp', 'w.humidity', 'w.condition', 'w.hour.7'];
+const HOUR_STAMP = /^\d{10}$/;
+const DP_CODE = /^[A-Za-z0-9_.-]{1,64}$/;
+
+/* yyyyMMddHH in UTC, the shape Tuya's hourly statistics use. */
+function hourToMs(stamp) {
+  return Date.UTC(
+    Number(stamp.slice(0, 4)), Number(stamp.slice(4, 6)) - 1,
+    Number(stamp.slice(6, 8)), Number(stamp.slice(8, 10))
+  );
+}
+
+function requireHourStamp(value, label) {
+  const text = typeof value === 'number' ? String(value) : (typeof value === 'string' ? value.trim() : '');
+  if (!HOUR_STAMP.test(text)) {
+    throw new TuyaError(
+      'INVALID_VALUE',
+      label + ' must be an hourly timestamp in yyyyMMddHH form.',
+      'Example: 2026121208 for 12 December 2026, 08:00. The window may span at most 24 hours.'
+    );
+  }
+  return text;
+}
+
+/* Unknown Tuya payloads are shown compactly instead of being guessed at. */
+function compactJson(value, limit) {
+  let text;
+  try {
+    text = JSON.stringify(value);
+  } catch (_) {
+    text = String(value);
+  }
+  if (text === undefined) text = String(value);
+  const max = limit || 500;
+  return text.length > max ? text.slice(0, max) + '…' : text;
+}
+
+/**
+ * Render an unknown Tuya payload compactly.
+ *
+ * The documented shapes are: statistics config = a list of
+ * {dev_id, dp_code, statistic_type, interval}; statistics data = a list of
+ * single-key {yyyyMMddHH: "value"} objects; weather = {data: {...}, expiration}.
+ * Anything else falls back to compact JSON instead of a guess.
+ */
+function statsLines(payload) {
+  const rows = Array.isArray(payload) ? payload : asArray(payload, 'data');
+  if (rows.length) {
+    return rows.slice(0, 48).map(function (row) {
+      if (row && typeof row === 'object' && !Array.isArray(row)) {
+        if (row.time !== undefined || row.value !== undefined) {
+          return '  ' + (row.time === undefined ? '?' : row.time) + ': ' + JSON.stringify(row.value);
+        }
+        const entries = Object.entries(row);
+        if (entries.length === 1) return '  ' + entries[0][0] + ': ' + compactJson(entries[0][1], 160);
+      }
+      return '  ' + compactJson(row, 160);
+    });
+  }
+  if (payload && typeof payload === 'object') {
+    const lines = [];
+    const nested = payload.data;
+    if (nested && typeof nested === 'object' && !Array.isArray(nested)) {
+      for (const [key, value] of Object.entries(nested).slice(0, 48)) {
+        lines.push('  ' + key + ': ' + compactJson(value, 160));
+      }
+    }
+    for (const [key, value] of Object.entries(payload)) {
+      if (key === 'data' && nested && typeof nested === 'object') continue;
+      lines.push('  ' + key + ': ' + compactJson(value, 160));
+    }
+    return lines.slice(0, 48);
+  }
+  return ['  ' + compactJson(payload)];
+}
+
+/** @param {Record<string, *>} args @param {string} [callId] @returns {Promise<ToolResult>} */
+async function toolStats(args, callId) {
+  const action = args.action || 'config';
+
+  if (action === 'config') {
+    const payload = await tuya('/v1.0/end-user/statistics/hour/config', { callId: callId });
+    return {
+      ok: true,
+      summary: 'Statistics Tuya keeps for this account:\n' + statsLines(payload).join('\n'),
+      action: 'config',
+      config: payload
+    };
+  }
+
+  if (action !== 'data') {
+    throw new TuyaError('INVALID_VALUE', 'action must be "config" or "data".', 'Use config to see what Tuya aggregates, data to read a window.');
+  }
+
+  const deviceId = assertDeviceId(args.device_id);
+  const dpCode = typeof args.dp_code === 'string' ? args.dp_code.trim() : '';
+  if (!DP_CODE.test(dpCode)) {
+    throw new TuyaError(
+      'INVALID_VALUE',
+      'dp_code is required for action "data" and must be a Tuya data-point code.',
+      'Call tuya_stats with action "config" first: it lists the data points that have statistics (often ele_usage).'
+    );
+  }
+  const start = requireHourStamp(args.start_time, 'start_time');
+  const end = requireHourStamp(args.end_time, 'end_time');
+  const spanHours = (hourToMs(end) - hourToMs(start)) / 3600000;
+  if (spanHours < 0 || spanHours > 24) {
+    throw new TuyaError(
+      'INVALID_VALUE',
+      'The window must not exceed 24 hours and end_time must not be before start_time, got ' + spanHours + ' hours.',
+      'Tuya aggregates hourly data: pass end_time >= start_time and at most 24 hours apart.'
+    );
+  }
+  const statisticType = String(args.statistic_type || 'SUM').toUpperCase();
+  if (!STATISTIC_TYPES.includes(statisticType)) {
+    throw new TuyaError('INVALID_VALUE', 'statistic_type must be one of ' + STATISTIC_TYPES.join(', ') + '.');
+  }
+
+  const query = [
+    'dev_id=' + encodeURIComponent(deviceId),
+    'dp_code=' + encodeURIComponent(dpCode),
+    'statistic_type=' + statisticType,
+    'start_time=' + start,
+    'end_time=' + end
+  ].join('&');
+  const payload = await tuya('/v1.0/end-user/statistics/hour/data?' + query, { callId: callId });
+
+  return {
+    ok: true,
+    summary: dpCode + ' (' + statisticType + ') on ' + deviceId + ', ' + start + '–' + end + ':\n' +
+      statsLines(payload).join('\n'),
+    action: 'data',
+    device_id: deviceId,
+    dp_code: dpCode,
+    statistic_type: statisticType,
+    start_time: start,
+    end_time: end,
+    data: payload
+  };
+}
+
+/** @param {Record<string, *>} args @param {string} [callId] @returns {Promise<ToolResult>} */
+async function toolWeather(args, callId) {
+  const lat = Number(args.lat);
+  const lon = Number(args.lon);
+  if (!Number.isFinite(lat) || lat < -90 || lat > 90) {
+    throw new TuyaError('INVALID_VALUE', 'lat must be a number from -90 to 90.', 'Pass the latitude the user gave.');
+  }
+  if (!Number.isFinite(lon) || lon < -180 || lon > 180) {
+    throw new TuyaError('INVALID_VALUE', 'lon must be a number from -180 to 180.', 'Pass the longitude the user gave.');
+  }
+  let codes = DEFAULT_WEATHER_CODES;
+  if (args.codes !== undefined) {
+    if (!Array.isArray(args.codes) || args.codes.length < 1 || args.codes.length > 20) {
+      throw new TuyaError('INVALID_VALUE', 'codes must be 1 to 20 weather attribute names.', 'Example: ["w.temp", "w.humidity"]. Omit for the default set.');
+    }
+    codes = args.codes.map(function (code) {
+      const text = typeof code === 'string' ? code.trim() : '';
+      if (!/^[A-Za-z0-9_.]{1,32}$/.test(text)) {
+        throw new TuyaError('INVALID_VALUE', 'Invalid weather code ' + JSON.stringify(code) + '.', 'Codes look like w.temp or w.hour.7.');
+      }
+      return text;
+    });
+  }
+
+  const path = '/v1.0/end-user/services/weather/recent?lat=' + lat + '&lon=' + lon +
+    '&codes=' + encodeURIComponent(JSON.stringify(codes));
+  const payload = await tuya(path, { callId: callId });
+
+  return {
+    ok: true,
+    summary: 'Weather at ' + lat + ', ' + lon + ':\n' + statsLines(payload).join('\n'),
+    lat: lat,
+    lon: lon,
+    codes: codes,
+    weather: payload
+  };
+}
+
+/** @param {Record<string, *>} args @param {string} [callId] @returns {Promise<ToolResult>} */
+async function toolNotify(args, callId) {
+  const channel = typeof args.channel === 'string' ? args.channel.trim().toLowerCase() : '';
+  if (!['sms', 'voice', 'mail', 'push'].includes(channel)) {
+    throw new TuyaError(
+      'INVALID_VALUE',
+      'channel must be sms, voice, mail or push.',
+      'These are the self-send channels Tuya offers: an SMS, a voice call, an e-mail or an app push to the account owner.'
+    );
+  }
+  const message = typeof args.message === 'string' ? args.message.trim() : '';
+  if (message.length < 1 || message.length > 500) {
+    throw new TuyaError('INVALID_VALUE', 'message must be 1 to 500 characters.', 'Pass exactly what the user wants to say.');
+  }
+  if (args.confirm !== true) {
+    throw new TuyaError(
+      'CONFIRMATION_REQUIRED',
+      'Refusing to send a ' + channel + ' message without confirm: true.',
+      'This sends a real message (SMS and voice calls may cost money) to the user. Ask them first, then repeat the call with confirm: true.'
+    );
+  }
+
+  let body = { message: message };
+  let subject = null;
+  if (channel === 'mail' || channel === 'push') {
+    subject = typeof args.subject === 'string' ? args.subject.trim() : '';
+    if (subject.length < 1 || subject.length > 100) {
+      throw new TuyaError('INVALID_VALUE', 'subject is required for ' + channel + ' and must be 1 to 100 characters.', 'Short title of the message.');
+    }
+    body = { subject: subject, content: message };
+  }
+
+  const result = await tuya('/v1.0/end-user/services/' + channel + '/self-send', {
+    method: 'POST',
+    body: body,
+    callId: callId
+  });
+
+  const label = { sms: 'SMS', voice: 'voice call', mail: 'e-mail', push: 'push notification' }[channel];
+  return {
+    ok: true,
+    summary: 'Sent a ' + label + ' to your Tuya account' +
+      (subject ? ' ("' + subject + '")' : '') + ': ' + message,
+    channel: channel,
+    subject: subject,
+    message: message,
+    result: result === undefined ? null : result
+  };
+}
+
 /* One table: the handler and whether the tool needs the advanced setting. The
  * dispatcher reads the flag, so the surface and the gate cannot drift apart. */
 const TOOLS = {
@@ -1288,6 +1520,9 @@ const TOOLS = {
   create_room: { handler: toolCreateRoom, advanced: true },
   assign_device_room: { handler: toolAssignDeviceRoom, advanced: true },
   remove_device: { handler: toolRemoveDevice, advanced: true },
+  tuya_stats: { handler: toolStats },
+  tuya_weather: { handler: toolWeather },
+  tuya_notify: { handler: toolNotify },
   tuya_status: { handler: toolStatus }
 };
 
@@ -1364,7 +1599,7 @@ cindy.onHostMessage(async function (msg) {
       ok: false,
       errorCode: 'UNKNOWN_TOOL',
       message: 'This plugin has no tool named "' + msg.tool + '".',
-      hint: 'Call list_devices, list_homes, get_device, set_device, rename_device, create_room, assign_device_room, remove_device or tuya_status.',
+      hint: 'Call one of: ' + Object.keys(TOOLS).join(', ') + '.',
     });
     return;
   }

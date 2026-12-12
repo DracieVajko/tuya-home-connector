@@ -13,6 +13,7 @@ Run standalone:  python3 fake_tuya.py [port]
 import json
 import sys
 import threading
+import urllib.parse
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
 LIGHT = "bf-light-0001"
@@ -48,6 +49,7 @@ class State:
         self.requests = []
         self.issued = []
         self.renamed = []
+        self.notified = []
         self.light_switch = True
         self.burst_used = False
         self.lock = threading.Lock()
@@ -158,6 +160,20 @@ class Handler(BaseHTTPRequestHandler):
         elif path == base + "/devices/%s/attribute" % LIGHT:
             STATE.renamed.append(body)
             self._ok({"renamed": (body or {}).get("name")})
+        elif path == base + "/statistics/hour/config":
+            self._ok([{"dev_id": LIGHT, "dp_id": 17, "dp_code": "ele_usage",
+                       "statistic_type": "SUM", "interval": "hour"}])
+        elif path == base + "/statistics/hour/data":
+            query = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+            if query.get("dev_id") != [LIGHT] or query.get("dp_code") != ["ele_usage"]:
+                self._fail(1108, "uri path invalid")
+                return
+            self._ok([{query.get("start_time", [""])[0]: "12.5"}])
+        elif path == base + "/services/weather/recent":
+            self._ok({"data": {"w.temp.0": 21, "w.humidity.0": 55}, "expiration": 15})
+        elif path == base + "/services/push/self-send":
+            STATE.notified.append(body)
+            self._ok({"sent": True})
         else:
             self._fail(1108, "uri path invalid")
 

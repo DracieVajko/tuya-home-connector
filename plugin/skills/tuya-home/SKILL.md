@@ -36,6 +36,17 @@ vault; you never see it, and you never need to.
    both be called "Dvor", and a display name is not proof of identity. Read
    [Removal is destructive](#removal-is-destructive--say-so-before-you-call-it)
    before you call it.
+9. `tuya_stats` — hourly aggregates Tuya keeps for a device, e.g. `ele_usage`
+   (energy). Call it with `action: "config"` first; then `action: "data"` with
+   `device_id`, `dp_code`, `statistic_type` (default SUM) and a `start_time` /
+   `end_time` window of at most 24 hours in `yyyyMMddHH` form. This is history,
+   not live state.
+10. `tuya_weather` — temperature, humidity, condition and the hourly forecast
+    for a latitude/longitude. Pass `codes` to narrow the attributes.
+11. `tuya_notify` — sends an SMS, voice call, e-mail or app push to the account
+    owner. It really sends (SMS and voice may cost money), so call it only when
+    the user explicitly asked, with `confirm: true`. It is a self-send channel:
+    never use it to message somebody else.
 
 ## The three structural tools are off by default
 
@@ -106,6 +117,9 @@ strings listed in `get_device` — do not translate them. If the user says
 - No live push. Commands are asynchronous: a successful `set_device` means Tuya
   accepted the command, not that the hardware has obeyed yet. If the user asks
   whether it worked, call `get_device` again a moment later.
+- No live event subscription and no camera capture in the plugin: `subscribe`
+  needs a WebSocket the host cannot hold, and `ipc` capture needs polling the
+  sandbox does not do. The official `tuya` CLI covers both.
 - Device state is cloud state. A device that is offline in the Tuya cloud cannot
   be commanded, even if it is sitting on the local network.
 

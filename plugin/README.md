@@ -91,14 +91,19 @@ setting values, and renaming.
 - **No locks.** Unlocking doors is deliberately out of reach of this API.
 - **No pairing of new devices.** Adding a device, putting it into pairing mode and
   recreating its scenes is the Tuya app's job.
-- **No live camera view.** Cloud snapshots exist in Tuya's API, but this plugin
-  only covers device state and control.
+- **No live camera view and no camera capture.** Cloud snapshots exist in Tuya's
+  API, but capture needs polling the plugin cannot do; the official `tuya` CLI
+  covers `ipc`.
 - **No firmware updates.**
 - **No raw / bitmap / struct properties.** Only switches, numbers, enums and text.
 - **No live push.** Cindy's network layer cannot hold a WebSocket open, so state
   is read when you refresh the panel or ask a question. Commands are
   asynchronous: Tuya accepting a command is not the same as the device obeying it.
-  Re-read the device to confirm.
+  Re-read the device to confirm. The official `tuya` CLI has `subscribe` for
+  real-time events.
+- **Beyond control** the plugin also reads Tuya's hourly statistics
+  (`tuya_stats`), the weather for a place (`tuya_weather`) and sends a
+  self-notification (`tuya_notify`). See `COMMANDS.md`.
 
 Unbinding an existing device *is* possible, and only in the gated way described
 above: advanced setting on, `device_id` repeated, key allowed to manage the home.
