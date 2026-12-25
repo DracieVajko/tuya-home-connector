@@ -7,9 +7,11 @@ const CHANNEL = 'tuya-home';
 const channel = new BroadcastChannel(CHANNEL);
 const list = document.getElementById('list');
 const headline = document.getElementById('headline');
+const errorBox = document.getElementById('error');
 const refreshButton = document.getElementById('refresh');
 
 let busy = false;
+let title = 'Devices';
 
 /**
  * Ask the brain over BroadcastChannel and wait for the matching reply.
@@ -51,29 +53,29 @@ function ask(action, payload, options) {
     const timer = retry ? setInterval(send, 400) : null;
     const deadline = setTimeout(function () { finish(null); }, timeoutMs);
 
-    /* The brain is started on demand: wake it, then keep re-sending until it answers. */
-    try {
-      fetch('cindy-ghost://tuya-home/wake').catch(function () { /* retries cover it */ });
-    } catch (_) { /* ignore */ }
-    send();
+    /* The brain is started on demand. A write is sent once, so it must wait until
+     * somebody listens; reads are re-sent until they are answered. */
+    fetch('/wake').catch(function () { /* already running, or the timeout reports it */ }).then(send);
   });
 }
 
+/* The error sits above the list: one device that cannot be switched must not
+ * take the other devices away. */
 function showError(message) {
-  list.innerHTML = '';
-  const box = document.createElement('div');
-  box.className = 'error';
-  box.textContent = message;
-  list.appendChild(box);
+  errorBox.textContent = message;
+  errorBox.hidden = !message;
+  if (message && list.querySelector('.empty')) list.innerHTML = '';
 }
 
 function render(snapshot) {
+  showError('');
   list.innerHTML = '';
 
   const devices = snapshot.devices || [];
-  headline.textContent = devices.length
+  title = devices.length
     ? devices.length + ' device' + (devices.length === 1 ? '' : 's')
     : 'Devices';
+  headline.textContent = title;
 
   if (devices.length === 0) {
     const empty = document.createElement('p');
@@ -105,6 +107,8 @@ function render(snapshot) {
     if (bucket.home && bucket.home !== lastHome) {
       const heading = document.createElement('div');
       heading.className = 'group-title';
+      heading.setAttribute('role', 'heading');
+      heading.setAttribute('aria-level', '2');
       heading.textContent = bucket.home;
       list.appendChild(heading);
       lastHome = bucket.home;
@@ -123,6 +127,8 @@ function render(snapshot) {
       const dot = document.createElement('span');
       dot.className = 'dot' + (device.online ? ' online' : '');
       dot.title = device.online ? 'Online' : 'Offline';
+      dot.setAttribute('role', 'img');
+      dot.setAttribute('aria-label', dot.title);
 
       const name = document.createElement('span');
       name.className = 'name';
@@ -134,12 +140,15 @@ function render(snapshot) {
       kind.textContent = device.category_name || '';
 
       const toggle = document.createElement('button');
+      toggle.type = 'button';
+      toggle.className = 'power';
+      toggle.dataset.id = device.device_id;
       toggle.textContent = '\u23FB';
       toggle.title = 'Toggle power';
+      toggle.setAttribute('aria-label', 'Toggle power: ' + device.name);
       toggle.disabled = !device.online;
       toggle.addEventListener('click', function () {
-        toggle.disabled = true;
-        togglePower(device);
+        togglePower(device, toggle);
       });
 
       row.appendChild(dot);
@@ -151,9 +160,10 @@ function render(snapshot) {
   }
 }
 
-async function togglePower(device) {
+async function togglePower(device, button) {
   if (busy) return;
   busy = true;
+  button.disabled = true;
   refreshButton.disabled = true;
   try {
     const reply = await ask('toggle', { device_id: device.device_id }, { retry: false, timeoutMs: 25000 });
@@ -165,8 +175,13 @@ async function togglePower(device) {
       showError((reply.message || 'Could not switch the device.') + (reply.hint ? ' ' + reply.hint : ''));
       return;
     }
-    if (reply.snapshot) render(reply.snapshot);
+    if (reply.snapshot) {
+      render(reply.snapshot);
+      const again = list.querySelector('button[data-id="' + CSS.escape(device.device_id) + '"]');
+      if (again) again.focus();
+    }
   } finally {
+    button.disabled = false;
     busy = false;
     refreshButton.disabled = false;
   }
@@ -178,7 +193,7 @@ async function refresh() {
   refreshButton.disabled = true;
   headline.textContent = 'Reading…';
   try {
-    const reply = await ask('refresh', {}, { timeoutMs: 20000 });
+    const reply = await ask('refresh', {}, { timeoutMs: 120000 });
     if (!reply) {
       showError('The plugin did not answer in time. Open the plugin settings and run a connection test.');
       return;
@@ -189,6 +204,7 @@ async function refresh() {
     }
     render(reply.snapshot || { homes: [], devices: [] });
   } finally {
+    headline.textContent = title;
     busy = false;
     refreshButton.disabled = false;
   }

@@ -44,6 +44,7 @@ DEFAULT_PATH = "/mcp"
 DEFAULT_BODY_LIMIT = 1024 * 1024
 DEFAULT_TIMEOUT = 120
 SESSION_TTL = 3600
+MAX_SESSIONS = 1000
 MIN_TOKEN_LENGTH = 24
 
 
@@ -188,8 +189,14 @@ class SessionStore:
 
     def create(self):
         sid = secrets.token_hex(32)
+        now = time.time()
         with self._lock:
-            self._sessions[sid] = time.time()
+            # Clients rarely close a session; without this the table only grows.
+            for old in [key for key, seen in self._sessions.items() if now - seen > SESSION_TTL]:
+                del self._sessions[old]
+            while len(self._sessions) >= MAX_SESSIONS:
+                del self._sessions[min(self._sessions, key=self._sessions.get)]
+            self._sessions[sid] = now
         return sid
 
     def touch(self, sid):
@@ -380,6 +387,16 @@ class Handler(http.server.BaseHTTPRequestHandler):
         headers = {"Mcp-Session-Id": sid} if is_initialize else {}
         self._json(200, response_message, headers)
 
+    def end_headers(self):
+        # A browser client only sees the answer when its origin is named. The
+        # value is echoed after the exact-match allowlist, never a wildcard.
+        origin = self.headers.get("Origin") if getattr(self, "headers", None) else None
+        if origin and origin_allowed(origin, self.server.config["allowed_origins"]):
+            self.send_header("Access-Control-Allow-Origin", origin)
+            self.send_header("Access-Control-Expose-Headers", "Mcp-Session-Id")
+            self.send_header("Vary", "Origin")
+        super().end_headers()
+
     def _host_ok(self):
         host = hostname_of(self.headers.get("Host"))
         if not host or host not in self.server.allowed_hosts:
@@ -434,8 +451,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self.send_header(key, value)
         self.end_headers()
 
-    def log_message(self, *args):
-        sys.stderr.write("[tuya-http] %s - %s\n" % (self.address_string(), args[0] if args else ""))
+    def log_message(self, format, *args):
+        # repr-escaped: a request line must not write control characters to a terminal.
+        line = (format % args).encode("unicode_escape").decode("ascii")
+        sys.stderr.write("[tuya-http] %s - %s\n" % (self.address_string(), line))
 
 
 class ThreadingServer(socketserver.ThreadingMixIn, http.server.HTTPServer):

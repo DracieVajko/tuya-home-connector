@@ -33,6 +33,8 @@ See `docs/PUBLISHING.md` and `docs/AGENTS-plugin.md`.
 cd plugin
 node tests/smoke.mjs
 python tests/check_manifest.py
+python ../variants/mcp/tests/test_mcp.py
+python ../variants/http/tests/test_http.py
 node --check main.js && node --check panel.js && node --check settings.js
 ```
 
@@ -49,8 +51,8 @@ Release checklist for the Cindy marketplace: [docs/RELEASING.md](docs/RELEASING.
 | Platform | Transport | Entry point | Auth |
 | --- | --- | --- | --- |
 | Cindy | native plugin | plugin/ | Cindy host settings |
-| Claude Code / Codex / Cursor | stdio MCP | ariants/mcp/tuya_mcp.py | env vars |
+| Claude Code / Codex / Cursor | stdio MCP | variants/mcp/tuya_mcp.py | env vars |
 | ChatGPT Web | stdio via official OpenAI tunnel | integrations/chatgpt/README.md | tunnel + env vars |
-| Claude Web | Streamable HTTP | ariants/http/tuya_http.py | bearer token + HTTPS |
+| Claude Web | Streamable HTTP | variants/http/tuya_http.py | bearer token + HTTPS |
 
 See integrations/chatgpt/README.md and integrations/claude-web/README.md.

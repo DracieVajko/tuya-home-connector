@@ -52,10 +52,9 @@ function ask(action, payload, options) {
     if (retry) timer = setInterval(send, 400);
     deadline = setTimeout(function () { finish(null); }, timeoutMs);
 
-    try {
-      fetch('cindy-ghost://tuya-home/wake').catch(function () { /* retries cover a cold start */ });
-    } catch (_) { /* ignore */ }
-    send();
+    /* The brain is started on demand. A write is sent once, so it must wait until
+     * somebody listens; reads are re-sent until they are answered. */
+    fetch('/wake').catch(function () { /* already running, or the timeout reports it */ }).then(send);
   });
 }
 
@@ -191,13 +190,13 @@ $('region').addEventListener('change', async function () {
 $('test').addEventListener('click', async function () {
   const box = $('test-result');
   const button = $('test');
-  box.style.display = 'block';
+  box.hidden = false;
   box.className = 'status';
-  box.textContent = 'Asking Tuya…';
+  box.textContent = 'Asking Tuya… Finding the data centre can take a minute.';
   button.disabled = true;
 
   try {
-    const reply = await ask('status', {}, { timeoutMs: 15000 });
+    const reply = await ask('status', {}, { timeoutMs: 120000 });
     if (!reply) {
       box.className = 'status bad';
       box.textContent = 'The plugin did not answer. It may be disabled, or the app is busy — try again.';
@@ -231,7 +230,7 @@ $('advanced').addEventListener('change', async function () {
   } catch (err) {
     this.checked = !wanted;
     const box = $('test-result');
-    box.style.display = 'block';
+    box.hidden = false;
     box.className = 'status bad';
     box.textContent = 'Could not save the advanced setting: ' + err.message;
   }

@@ -4,10 +4,10 @@
   "name": "Tuya Home",
   "description": "See and control Tuya / Smart Life devices from Cindy: homes, rooms, live state, switches, brightness, temperature and modes. An off-by-default advanced mode can also create rooms, move devices and unbind one (permanent, needs re-pairing). The key stays in Cindy's vault.",
   "whenToUse": "Use when the user wants to see or change Tuya or Smart Life devices: lights, plugs, air conditioners, sensors, curtains. Asking what is switched on, how warm a room is, turning something on or off, setting brightness, temperature or mode, listing homes or rooms, or renaming a device.",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "minCindyVersion": "0.1.137",
   "icon": "assets/icon.png",
-  "releaseNotes": "Adds three tools that cover what the official Tuya CLI offers beyond device control: tuya_stats reads Tuya's hourly aggregates (energy use and other data points) over a window of at most 24 hours, tuya_weather reads current weather and the hourly forecast for a place, and tuya_notify sends an SMS, voice call, e-mail or app push to the account owner after an explicit confirmation. Live event subscription and camera capture stay out of the plugin: the sandbox cannot hold a WebSocket or poll. The MCP variant gets the same three tools.",
+  "releaseNotes": "Fixes: a device that cannot be switched no longer hides the whole device list, and its button works again after an error. The connection test waits long enough to ask every data centre, and a data centre that times out is reported as silent instead of as a rejected key. A failed read of the settings can no longer erase the pinned data centre and the advanced setting. The panel and the settings page are readable in dark mode, have labels for screen readers and a visible keyboard focus. Adds three tools that cover what the official Tuya CLI offers beyond device control: tuya_stats reads Tuya's hourly aggregates (energy use and other data points) over a window of at most 24 hours, tuya_weather reads current weather and the hourly forecast for a place, and tuya_notify sends an SMS, voice call, e-mail or app push to the account owner after an explicit confirmation. Live event subscription and camera capture stay out of the plugin: the sandbox cannot hold a WebSocket or poll. The MCP variant gets the same three tools.",
   "entry": "main.js",
   "command": "tuya",
   "readme": {

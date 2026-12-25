@@ -137,23 +137,31 @@ class TuyaError extends Error {
 const KV_TTL_MS = 2000;
 let kvCache = { at: 0, value: null };
 
-async function kvGet() {
+/** The stored settings, or null when they could not be read. */
+async function kvRead() {
   if (kvCache.value && Date.now() - kvCache.at < KV_TTL_MS) return kvCache.value;
   try {
     const r = await fetch('/kv');
-    if (!r.ok) return {};
+    if (!r.ok) return null;
     const v = await r.json();
     const value = v && typeof v === 'object' && !Array.isArray(v) ? v : {};
     kvCache = { at: Date.now(), value: value };
     return value;
   } catch (_) {
-    return {};
+    return null;
   }
+}
+
+async function kvGet() {
+  return (await kvRead()) || {};
 }
 
 async function kvPatch(patch) {
   kvCache = { at: 0, value: null };
-  const current = await kvGet();
+  const current = await kvRead();
+  /* /kv is written whole: without the current content this would erase the
+   * user's data centre and advanced setting to save a detected host. */
+  if (!current) return patch;
   const next = Object.assign({ schema: 1 }, current, patch);
   try {
     await fetch('/kv', { method: 'PUT', body: JSON.stringify(next) });
@@ -346,7 +354,8 @@ async function resolveBaseUncached(callId) {
       // A transient failure (host burst cap, timeout, 5xx) is not evidence about
       // the key, so keep probing the remaining centres instead of giving up on
       // the first one and blaming the data centre setting.
-      if (isTransient(err)) {
+      // A timeout is not retried, but it is silence, not a rejection.
+      if (isTransient(err) || err.code === 'NETWORK') {
         lastTransient = err;
         timedOut += 1;
       } else {
@@ -458,11 +467,14 @@ async function buildSnapshot(opts) {
   if (!o.force && snapshotCache.value && now - snapshotCache.at < CACHE_MS) {
     return snapshotCache.value;
   }
-  if (snapshotInflight) return snapshotInflight;
-  snapshotInflight = readSnapshot(o).finally(function () {
-    snapshotInflight = null;
+  /* A read that started before the last write would answer with the old state. */
+  if (snapshotInflight && snapshotInflight.generation === snapshotGeneration) return snapshotInflight.read;
+  const inflight = { generation: snapshotGeneration, read: null };
+  inflight.read = readSnapshot(o).finally(function () {
+    if (snapshotInflight === inflight) snapshotInflight = null;
   });
-  return snapshotInflight;
+  snapshotInflight = inflight;
+  return inflight.read;
 }
 
 async function readSnapshot(o) {
@@ -1543,10 +1555,12 @@ async function handlePanelMessage(msg) {
    * twice, so a reqId is answered exactly once. */
   if (seenPanelRequests.has(msg.reqId)) return;
   seenPanelRequests.add(msg.reqId);
-  if (seenPanelRequests.size > 200) seenPanelRequests.clear();
+  if (seenPanelRequests.size > 200) seenPanelRequests.delete(seenPanelRequests.values().next().value);
 
   /* settings.js invalidates caches after a /kv write; it does not want a snapshot. */
   if (msg.action === 'invalidate') {
+    kvCache = { at: 0, value: null };
+    verifiedBase = null;
     invalidateCache({ models: true });
     reply({ ok: true });
     return;

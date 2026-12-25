@@ -48,7 +48,7 @@ class Client:
         self.proc = subprocess.Popen(
             [sys.executable, SERVER],
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-            text=True, bufsize=1, env=merged,
+            text=True, encoding="utf-8", bufsize=1, env=merged,
         )
         self.lines = queue.Queue()
 
@@ -62,7 +62,7 @@ class Client:
         self.expect_failure = expect_failure
 
     def send(self, payload):
-        self.proc.stdin.write(json.dumps(payload) + "\n")
+        self.proc.stdin.write(json.dumps(payload, ensure_ascii=False) + "\n")
         self.proc.stdin.flush()
 
     def read(self, timeout=15):
@@ -102,7 +102,8 @@ def main():
     base = "http://127.0.0.1:%d" % port
 
     # 1. handshake and tool surface
-    client = Client({"TUYA_API_KEY": "sk-test", "TUYA_BASE": base})
+    # PYTHONIOENCODING stands in for a Windows pipe, whose default is not UTF-8.
+    client = Client({"TUYA_API_KEY": "sk-test", "TUYA_BASE": base, "PYTHONIOENCODING": "cp1252"})
     init = client.request("initialize", {"protocolVersion": "2025-06-18", "capabilities": {},
                                          "clientInfo": {"name": "test", "version": "0"}})
     result = init.get("result") or {}
@@ -151,6 +152,13 @@ def main():
     check("16" in out_of_range.get("message", "") and "30" in out_of_range.get("message", ""),
           "the range is reported in real units, got: " + out_of_range.get("message", ""))
 
+    not_a_number, _ = client.call("set_device", {"device_id": fake_tuya.AC, "properties": {"temp_value": True}})
+    check(not_a_number.get("errorCode") == "INVALID_VALUE", "true is not accepted as a temperature")
+
+    air, _ = client.call("get_device", {"device_id": fake_tuya.AC})
+    check(air.get("state", {}).get("temp_value") == 22.0, "the state is read in the units a write takes, got %r"
+          % (air.get("state", {}).get("temp_value"),))
+
     bad_enum, _ = client.call("set_device", {"device_id": fake_tuya.LIGHT, "properties": {"work_mode": "banana"}})
     check(bad_enum.get("errorCode") == "INVALID_VALUE", "a bad enum is refused")
     check("white" in bad_enum.get("hint", ""), "the allowed enum values are listed")
@@ -179,6 +187,10 @@ def main():
     check(renamed.get("ok") is True, "rename_device works")
     check(fake_tuya.STATE.renamed and fake_tuya.STATE.renamed[-1]["name"] == "Kitchen light",
           "the new name reached the API")
+
+    slovak, _ = client.call("rename_device", {"device_id": fake_tuya.LIGHT, "name": "Kúpeľňa ďalšia"})
+    check(slovak.get("name") == "Kúpeľňa ďalšia" and fake_tuya.STATE.renamed[-1]["name"] == "Kúpeľňa ďalšia",
+          "a name outside the ANSI code page survives both ways")
 
     empty_name, _ = client.call("rename_device", {"device_id": fake_tuya.LIGHT, "name": "   "})
     check(empty_name.get("errorCode") == "INVALID_VALUE", "an empty name is refused")
@@ -245,6 +257,29 @@ def main():
     check(offline_status.get("errorCode") == "NETWORK", "a dead endpoint is NETWORK, got %s" % offline_status.get("errorCode"))
     check("key" not in offline_status.get("message", "").lower(), "the network message does not blame the key")
     offline.close()
+
+    # 8. the key must not follow a redirect to another host
+    import http.server
+    leaked = []
+
+    class Redirect(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            leaked.append(self.path)
+            self.send_response(302)
+            self.send_header("Location", "/elsewhere")
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+
+        def log_message(self, *args):
+            pass
+
+    redirector = http.server.HTTPServer(("127.0.0.1", 0), Redirect)
+    threading.Thread(target=redirector.serve_forever, daemon=True).start()
+    moved = Client({"TUYA_API_KEY": "sk-test", "TUYA_BASE": "http://127.0.0.1:%d" % redirector.server_port})
+    answer, _ = moved.call("tuya_status")
+    check(answer.get("ok") is False and "/elsewhere" not in leaked, "a redirect is refused, not followed with the key")
+    moved.close()
+    redirector.shutdown()
 
     srv.shutdown()
 

@@ -127,7 +127,7 @@ function makeCloud(state, opts) {
   return { fetchImpl, calls };
 }
 
-function boot(cloud) {
+function boot(cloud, options = {}) {
   const toolCalls = [];
   let handler = null;
   /* Tools that need the advanced gate are exercised with it open; a test
@@ -144,6 +144,7 @@ function boot(cloud) {
     fetch: async (route, init) => {
       if (route !== '/kv') throw new Error('unexpected local fetch: ' + route);
       if (!init || (init.method || 'GET') === 'GET') {
+        if (options.kvReadFails) return { ok: false, status: 500 };
         return { ok: true, status: 200, json: async () => kv.data };
       }
       kv.data = JSON.parse(init.body);
@@ -597,6 +598,24 @@ console.log('ok  warm write costs one request (rate-limit friendly)');
   const noSubject = await h.callTool('tuya_notify', { channel: 'mail', message: 'x', confirm: true }, 'call-notify-mail');
   assert.equal(noSubject.errorCode, 'INVALID_VALUE', 'mail needs a subject');
   console.log('ok  tuya_notify needs confirmation and builds the channel body');
+}
+
+// 23. A data centre that times out is silent, not a rejection of the key.
+{
+  const h = boot(async () => ({ ok: false, errorCode: 'TIMEOUT', message: 'timed out' }));
+  const status = await h.callTool('tuya_status', {}, 'call-silent');
+  assert.equal(status.errorCode, 'NETWORK', status.message);
+  console.log('ok  seven timeouts are a network problem, not a bad key');
+}
+
+// 24. A failed settings read must not turn the next write into an erase.
+{
+  const c = makeCloud(state);
+  const h = boot(c.fetchImpl, { kvReadFails: true });
+  const status = await h.callTool('tuya_status', {}, 'call-kv');
+  assert.equal(status.ok, true, status.message);
+  assert.deepEqual(h.kv.data, { advancedStructure: true }, 'the stored settings are untouched');
+  console.log('ok  an unreadable /kv is never overwritten');
 }
 
 console.log('\nall smoke checks passed');

@@ -1,11 +1,18 @@
 <!doctype html>
+<html lang="en">
+<head>
 <meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tuya Home</title>
 <link rel="stylesheet" href="/panel.css">
+</head>
 <body>
   <div class="head">
-    <span class="title" id="headline">Devices</span>
-    <button id="refresh" title="Read Tuya again">Refresh</button>
+    <span class="title" id="headline" role="status">Devices</span>
+    <button id="refresh" type="button" title="Read Tuya again">Refresh</button>
   </div>
+
+  <div class="error" id="error" role="alert" hidden></div>
 
   <div class="body" id="list">
     <p class="empty">Loading…</p>
@@ -17,3 +24,4 @@
 
   <script src="/panel.js"></script>
 </body>
+</html>

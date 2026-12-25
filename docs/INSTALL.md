@@ -43,8 +43,11 @@ Search for "Tuya Home" in Cindy's plugin marketplace once the release is
 published, install, then open the plugin settings and paste the key.
 
 ### From a `.cindy` file (before the marketplace listing exists)
-1. Build the package: `ghost_forge_pack({ dir: ".../tuya-home/plugin" })`, or ask
-   Cindy to build it.
+1. Download `tuya-home-<version>.cindy` from
+   [Releases](https://github.com/DracieVajko/tuya-home-connector/releases) if the
+   version you want has one, or build it with
+   `python tools/package_plugin.py plugin` (Python 3, nothing to install; the file
+   lands in `dist/`). It is not signed, so Cindy shows it as unverified.
 2. In Cindy, import the `.cindy` file and enable the plugin.
 3. Open the plugin's settings, paste the key, press **Test connection**.
 
@@ -134,7 +137,7 @@ codex  mcp add tuya --env TUYA_API_KEY=sk-your-key-here -- python3 /absolute/pat
 ### Verify before trusting it
 
 ```bash
-python3 tuya_mcp.py --version     # prints tuya-home 0.3.0
+python3 tuya_mcp.py --version     # prints tuya-home and the version
 python3 tuya_mcp.py --selftest    # local checks, no key, no network
 python3 tests/test_mcp.py         # end-to-end against a fake Tuya API
 ```

@@ -26,7 +26,9 @@ Design notes:
     that mistake sends people off to replace a perfectly good key.
 """
 
+import http.client
 import json
+import math
 import os
 import re
 import socket
@@ -37,7 +39,7 @@ import urllib.parse
 import urllib.request
 
 SERVER_NAME = "tuya-home"
-SERVER_VERSION = "0.4.0"
+SERVER_VERSION = "0.4.1"
 
 PROTOCOL_VERSIONS = ("2025-06-18", "2025-03-26", "2024-11-05")
 DEFAULT_PROTOCOL = "2024-11-05"
@@ -101,6 +103,16 @@ def is_burst(message):
     return False
 
 
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    """urllib repeats the Authorization header on a redirect, whatever the host."""
+
+    def redirect_request(self, *args, **kwargs):
+        return None
+
+
+_OPENER = urllib.request.build_opener(_NoRedirect)
+
+
 def http_call(base, path, method="GET", body=None, timeout=CALL_TIMEOUT):
     """One HTTPS request. Raises TuyaFailure on anything that is not a 2xx JSON."""
     url = base + path
@@ -112,7 +124,7 @@ def http_call(base, path, method="GET", body=None, timeout=CALL_TIMEOUT):
 
     request = urllib.request.Request(url, data=data, headers=headers, method=method)
     try:
-        with urllib.request.urlopen(request, timeout=timeout) as response:
+        with _OPENER.open(request, timeout=timeout) as response:
             raw = response.read().decode("utf-8", "replace")
             status = getattr(response, "status", 200)
     except urllib.error.HTTPError as err:
@@ -128,13 +140,23 @@ def http_call(base, path, method="GET", body=None, timeout=CALL_TIMEOUT):
             transient=True,
             ambiguous=True,
         )
-    except (urllib.error.URLError, OSError) as err:
+    except urllib.error.URLError as err:
         reason = getattr(err, "reason", err)
         raise TuyaFailure(
             "NETWORK",
             "The request did not reach Tuya: %s" % reason,
             "Check that this computer is online. This says nothing about the key.",
             transient=True,
+        )
+    except (OSError, http.client.HTTPException) as err:
+        # The connection broke after the request went out, so a write may have
+        # landed. A read is safe to repeat.
+        raise TuyaFailure(
+            "NETWORK",
+            "The connection to Tuya broke before the answer arrived: %s" % err,
+            "Read the device before retrying; the command may have been applied.",
+            transient=True,
+            ambiguous=method != "GET",
         )
 
     try:
@@ -406,13 +428,25 @@ def describe_property(prop):
     return out
 
 
-def humanise(state):
+def humanise(state, model):
+    """Current values in the units get_device and set_device speak: 225 -> 22.5."""
     if isinstance(state, str):
         try:
             state = json.loads(state)
         except ValueError:
             return {}
-    return state if isinstance(state, dict) else {}
+    if not isinstance(state, dict):
+        return {}
+    scales = {}
+    for prop in model_properties(model):
+        spec = prop.get("typeSpec") or {}
+        if spec.get("type") == "value" and isinstance(spec.get("scale"), int):
+            scales[prop.get("code")] = spec["scale"]
+    return {
+        code: value / (10 ** scales[code])
+        if scales.get(code) and isinstance(value, (int, float)) and not isinstance(value, bool) else value
+        for code, value in state.items()
+    }
 
 
 # --------------------------------------- weather, statistics, notify ---
@@ -494,7 +528,7 @@ def _stats_lines(payload):
 def tool_tuya_status(args):
     refresh = bool(args.get("refresh"))
     region, base = resolve_base(refresh=refresh)
-    homes = as_array(tuya("/v1.0/end-user/homes/all", refresh=refresh), "homes")
+    homes = as_array(tuya("/v1.0/end-user/homes/all"), "homes")
     return {
         "ok": True,
         "region": region,
@@ -534,7 +568,7 @@ def tool_list_homes(args):
 def tool_list_devices(args):
     refresh = bool(args.get("refresh"))
     region, _ = resolve_base(refresh=refresh)
-    homes = as_array(tuya("/v1.0/end-user/homes/all", refresh=refresh), "homes")
+    homes = as_array(tuya("/v1.0/end-user/homes/all"), "homes")
 
     devices = []
     seen = set()
@@ -629,7 +663,7 @@ def tool_get_device(args):
             continue
         described.pop("read_only", None)
         writable.append(described)
-    state = humanise(detail.get("properties") or {})
+    state = humanise(detail.get("properties") or {}, model)
 
     category = detail.get("category") or ""
     category_name = detail.get("category_name") or category
@@ -704,8 +738,10 @@ def tool_set_device(args):
 
         elif kind == "value":
             try:
-                number = float(value)
+                number = float("nan") if isinstance(value, bool) else float(value)
             except (TypeError, ValueError):
+                number = float("nan")
+            if not math.isfinite(number):
                 raise TuyaFailure("INVALID_VALUE", '"%s" needs a number, got %r.' % (code, value))
             minimum = type_spec.get("min")
             maximum = type_spec.get("max")
@@ -1147,6 +1183,11 @@ def main(argv):
         return 1
     if not API_KEY.startswith("sk-"):
         log("Warning: TUYA_API_KEY does not start with sk-. Continuing anyway.")
+
+    # MCP is UTF-8. A Windows pipe defaults to the ANSI code page, which breaks
+    # every device name with a character outside it.
+    for stream in (sys.stdin, sys.stdout, sys.stderr):
+        stream.reconfigure(encoding="utf-8", errors="replace")
 
     log("%s %s ready (python %s)" % (SERVER_NAME, SERVER_VERSION, sys.version.split()[0]))
     for line in sys.stdin:

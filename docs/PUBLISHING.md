@@ -2,7 +2,8 @@
 
 ## Cindy (primary target)
 
-Packaging runs **inside Cindy**, not in this repository.
+For a plain `.cindy` file run `python tools/package_plugin.py plugin` (CI does the
+same). A marketplace submission is packed **inside Cindy**:
 
 1. Open this folder in a Cindy session with the plugin-authoring tools enabled.
 2. Run `ghost_forge_pack` on `plugin/`.

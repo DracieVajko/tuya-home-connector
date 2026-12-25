@@ -10,7 +10,7 @@ bundler, no dependencies**. Files are shipped as-is.
 ## Run the tests first, before and after any change
 
 ```
-node tests/smoke.mjs        # 22 behavioural checks against a fake Tuya cloud
+node tests/smoke.mjs        # behavioural checks against a fake Tuya cloud
 python tests/check_manifest.py   # manifest and documentation assertions
 node --check main.js && node --check panel.js && node --check settings.js
 ```
@@ -64,11 +64,12 @@ destructive, it removes the device from the account and the app, and the docs
 are asynchronous: a successful write means Tuya accepted it, not that the
 hardware obeyed.
 
-## Packaging is not part of this repo
+## Packaging
 
-`ghost_forge_pack` / `ghost_forge_install` run inside Cindy, not here. Editing
-this tree produces source only; a `.cindy` file requires a Cindy session with the
-plugin-authoring tools enabled. `minCindyVersion` in `ghost.json` is pinned to the
+`python tools/package_plugin.py plugin` writes an unsigned `.cindy` file to
+`dist/`, and CI attaches it to the GitHub release of a `v*` tag. Cindy's own
+`ghost_forge_pack` / `ghost_forge_install` run inside Cindy and are the route for a
+marketplace submission. `minCindyVersion` in `ghost.json` is pinned to the
 host version this was built against and can be lowered after checking a changelog.
 
 ## Layout
@@ -78,9 +79,9 @@ host version this was built against and can be lowered after checking a changelo
 | `ghost.json` | manifest: 12 tools, 7 hosts, 1 vault secret, panel, settings, bundled skill |
 | `main.js` | sandbox brain: REST calls, host discovery, model cache, validation, panel bridge |
 | `panel.html/.js/.css` | left-sidebar device list; talks to `main.js` over `BroadcastChannel` only |
-| `settings.html/.js` | key entry, data-centre pin, connection test |
+| `settings.html/.js/.css` | key entry, data-centre pin, connection test |
 | `skills/tuya-home/SKILL.md` | agent-facing workflow, bundled and projected by Cindy |
 
 The panel and settings pages cannot call the network: they broadcast a request,
-wake the brain with `fetch('cindy-ghost://tuya-home/wake')`, and retry by `reqId`
+wake the brain with `fetch('/wake')`, and retry by `reqId`
 until it answers.

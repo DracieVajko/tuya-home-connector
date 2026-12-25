@@ -1,48 +1,30 @@
 <!doctype html>
+<html lang="en">
+<head>
 <meta charset="utf-8">
-<!-- Tuya Home settings. Background and text colour come from the host; do not paint the page. -->
-<style>
-  .row { display: flex; flex-direction: column; gap: 6px; margin-bottom: 14px; }
-  .label { font-size: 12px; font-weight: 600; color: var(--text-secondary, #6b6b66); }
-  .hint { font-size: 12px; line-height: 1.45; color: var(--text-tertiary, #8a8a84); }
-  .inline { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
-  input[type="password"], input[type="text"], select {
-    flex: 1 1 180px; min-width: 0; padding: 7px 9px; font: inherit; font-size: 13px;
-    border-radius: 8px; border: 1px solid var(--border-default, #e4e4e0);
-    background: var(--surface, #fff); color: inherit;
-  }
-  button {
-    padding: 7px 12px; font: inherit; font-size: 13px; border-radius: 8px; cursor: pointer;
-    border: 1px solid var(--border-default, #e4e4e0); background: var(--surface, #fff); color: inherit;
-  }
-  button.primary { background: var(--accent, #2f6f4f); border-color: transparent; color: #fff; }
-  button:disabled { opacity: .55; cursor: default; }
-  .status { font-size: 12px; line-height: 1.5; padding: 8px 10px; border-radius: 8px;
-    border: 1px solid var(--border-default, #e4e4e0); color: var(--text-secondary, #6b6b66); }
-  .status.ok { border-color: var(--success, #2f6f4f); }
-  .status.bad { border-color: var(--danger, #a3372f); }
-  a { color: var(--accent, #2f6f4f); }
-  code { font-size: 12px; }
-</style>
-<body style="margin:0;padding:12px">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tuya Home settings</title>
+<link rel="stylesheet" href="/settings.css">
+</head>
+<body>
   <div class="row">
-    <span class="label">Tuya API key</span>
+    <label class="label" for="key">Tuya API key</label>
     <div class="inline">
-      <input id="key" type="password" placeholder="sk-..." autocomplete="off" spellcheck="false">
-      <button id="save" class="primary">Save key</button>
-      <button id="clear">Remove</button>
+      <input id="key" type="password" placeholder="sk-..." autocomplete="off" spellcheck="false" aria-describedby="keystate">
+      <button type="button" id="save" class="primary">Save key</button>
+      <button type="button" id="clear">Remove</button>
     </div>
-    <span class="hint" id="keystate">Checking…</span>
+    <span class="hint" id="keystate" role="status">Checking…</span>
     <span class="hint">
       Create the key at <a href="https://tuya.ai/developer">tuya.ai/developer</a> (international) or
       <a href="https://tuyasmart.com/">tuyasmart.com</a> (China mainland); API docs:
-<a href="https://tuya.ai/developer/docs">tuya.ai/developer/docs</a>. The key is stored by Cindy,
+      <a href="https://tuya.ai/developer/docs">tuya.ai/developer/docs</a>. The key is stored by Cindy,
       never by this plugin: it is only injected into requests to Tuya's API.
     </span>
   </div>
 
   <div class="row">
-    <span class="label">Data centre</span>
+    <label class="label" for="region">Data centre</label>
     <div class="inline">
       <select id="region">
         <option value="">Detect automatically</option>
@@ -54,7 +36,7 @@
         <option value="in">India (tuyain)</option>
         <option value="sg">Singapore (iotbing)</option>
       </select>
-      <button id="test">Test connection</button>
+      <button type="button" id="test">Test connection</button>
     </div>
     <span class="hint">
       A Tuya key only works in the data centre where the account is registered, and this plugin
@@ -62,13 +44,13 @@
       first, then the others in turn, retrying a blocked request once before moving on. Pin a centre
       here if the account is region-locked.
     </span>
-    <span class="hint" id="detected"></span>
+    <span class="hint" id="detected" role="status"></span>
   </div>
 
   <div class="row">
     <span class="label">Advanced — home structure</span>
     <div class="inline">
-      <label style="display:flex;gap:8px;align-items:center;font-size:13px;cursor:pointer">
+      <label class="check">
         <input id="advanced" type="checkbox">
         <span>Let the assistant try room and device-structure changes</span>
       </label>
@@ -86,7 +68,8 @@
     </span>
   </div>
 
-  <div class="status" id="test-result" style="display:none"></div>
+  <div class="status" id="test-result" role="status" hidden></div>
 
   <script src="/settings.js"></script>
 </body>
+</html>

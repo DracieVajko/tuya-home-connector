@@ -119,6 +119,6 @@ paths agreeing is stronger evidence than either alone.
 
 ## Multi-platform adapters (unverified live)
 
-- Streamable HTTP adapter added under ariants/http/ with bearer auth, origin/host validation, sessions, request limits and timeouts. Covered by automated tests (protocol/security) using local fakes.
+- Streamable HTTP adapter added under variants/http/ with bearer auth, origin/host validation, sessions, request limits and timeouts. Covered by automated tests (protocol/security) using local fakes.
 - ChatGPT Web integration documented under integrations/chatgpt/ using the official openai/tunnel-client. No live tunnel or ChatGPT Web verification performed.
 - Claude Web integration documented under integrations/claude-web/. No public HTTPS endpoint or live Claude Web verification performed.
