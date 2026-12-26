@@ -56,3 +56,9 @@ Release checklist for the Cindy marketplace: [docs/RELEASING.md](docs/RELEASING.
 | Claude Web | Streamable HTTP | variants/http/tuya_http.py | bearer token + HTTPS |
 
 See integrations/chatgpt/README.md and integrations/claude-web/README.md.
+
+## License
+
+MIT. See [LICENSE](LICENSE).
+
+Tuya and Smart Life are trademarks of their owners. This is an independent project.
